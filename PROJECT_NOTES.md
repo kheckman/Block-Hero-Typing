@@ -1,0 +1,49 @@
+# Block Hero Typing — Project Notes
+
+Short, living record of decisions, status and next steps. Update every session.
+
+## Decisions (approved 2026-12-12)
+- **Stack:** TypeScript + Vite + Three.js. Desktop: Tauri v2 (fallback Electron if WebView2 rendering issues).
+- **Hosting:** `typing.heckman.party` (GoDaddy DNS → static host TBD: Vercel or Netlify). Deploys need explicit OK.
+- **Repo:** github.com/kheckman/Block-Hero-Typing
+- **Supabase:** shared project **Creeper** (`mqpaicadnirfqxplwuxa`) with the Creeper and Axolotl games. All tables for this game use the prefix `bht_`. Never touch QuestBoard.
+- **Accounts:** guest play by default (local save only, nothing sent to the server). Optional account = **username + password** for cloud sync and leaderboards. Installed (Windows) build needs no account unless the player wants online sync.
+  - Supabase Auth requires an email, so a username maps to a non-deliverable internal address (e.g. `<username>@players.typing.heckman.party`). Needs "Confirm email" OFF — that is a project-wide setting shared with Creeper/Axolotl (neither currently has auth users). **Pending your confirmation before changing.**
+  - No email means no self-service password reset. Options: accept, or add an optional recovery email later.
+  - Login username is private. Public leaderboard name is generated (adjective + creature + number). No chat, no free text shown publicly.
+- **Difficulty:** activity sets content type (gather = words, craft = sentences, combat = bursts, boss = mixed); player tier sets difficulty within it. Start choice Beginner/Intermediate/Advanced/Expert + optional placement; silent calibration during first minute.
+- **Completion time:** active time only (focused, unpaused, input within last 60 s). Stored in save. Difficulty locked per ranked run.
+- **Points:** base × accuracy² × clamp(netWPM / tierTargetWPM, 0.5, 1.5) × difficulty (1.0 / 1.25 / 1.5 / 2.0). Assisted tasks get a reduced multiplier.
+- **Validation:** Supabase Edge Function; ordered checkpoints, min plausible task times, WPM caps, keystroke-timing sanity, rate limits, flag-and-hide. Scripted human-like input can still pass — not cheat-proof.
+- **Audio/art:** free first (CC0 preferred; CC-BY only with in-game credits). Every placeholder labeled `TEMP`. No synthesized beeps as final audio. Nothing purchased without OK.
+
+## Status
+- [x] Phase 0: repo initialized locally (not yet committed/pushed), `.gitignore`, `.env.example`, these notes.
+- [x] Phase 1 (in progress): typing engine, adaptive skill model, TEMP word pools, voxel meadow with AO + shadows, type-to-chop demo. Builds clean (`npm run build`).
+- [ ] Phase 2: playable slice — day/night, crafting, 2 mob types, placement check, local save/resume.
+- [ ] Phase 3: accounts, cloud save, leaderboards (schema change → needs OK).
+- [ ] Phase 4: content + dragon boss. Phase 5: Tauri installer, signing, deploy. Phase 6: final audio/art.
+
+## Research
+- `docs/research/research-pack-1.md` (Gemini, unverified draft). Checks still owed before relying on:
+  - Incompetech "$30/track" is cited to a code-signing page — wrong source; verify at incompetech.com.
+  - Azure "Artifact Signing" rename and $9.99/mo — verify on Microsoft Learn at Phase 5.
+  - COPPA dates (amended rule published 2025-04-22, compliance 2026-04-22) — matches the Federal Register citation; you review (not legal advice).
+  - Nitro Type details come from a fan wiki — treat as low confidence.
+
+## Privacy flags for owner review (not legal advice)
+- Server-side account IDs and IP addresses are persistent identifiers under COPPA; rely on "support for internal operations" only if used solely for saves/auth/security. Guests send nothing.
+- UK Children's Code applies if likely accessed by UK under-18s: high-privacy defaults, no nudges toward sharing.
+- Need: privacy policy page, data retention policy (e.g. delete inactive accounts after N months), written security notes.
+
+## Gemini handoffs
+- Owner's Gemini options: Auto, Everyday help (4 Hydrogen), Deeper analysis (4 Neon), Code & complex work (4 Carbon, locked); thinking Low/Medium/High.
+- Research → Deeper analysis + High. Bulk content → Everyday help + Low. Always demand strict JSON (Gemini added JS code to pack 1).
+
+## Env vars
+Copy `.env.example` → `.env.local` and paste the Supabase URL and publishable key there yourself. Never paste secrets in chat. `.env.local` is git-ignored.
+
+## Next steps
+1. Owner runs the prototype on Windows (see README run steps) and reports feel/look.
+2. Phase 2 build.
+3. Content: `content/words.json` is live (cleaned from Gemini's `words-pack-1.json`; 60 off-limits tier-1 words removed).

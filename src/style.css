@@ -1,0 +1,16 @@
+:root { --ink:#f4f1e8; --ok:#9be37a; --bad:#ff6b5b; --panel:rgba(18,22,30,.72); }
+* { box-sizing: border-box; }
+html, body { margin:0; height:100%; overflow:hidden; background:#9cc7e8; font-family: system-ui, "Segoe UI", sans-serif; color:var(--ink); }
+#world { display:block; width:100vw; height:100vh; }
+#hud { position:fixed; inset:0; pointer-events:none; }
+.prompt { position:absolute; left:50%; bottom:8vh; transform:translateX(-50%); background:var(--panel); padding:14px 22px; border-radius:12px; font: 600 34px/1.2 ui-monospace, Consolas, monospace; letter-spacing:.04em; white-space:pre; }
+.prompt .done { color:var(--ok); }
+.prompt .cur { text-decoration: underline; text-underline-offset:6px; }
+.prompt.slip { animation: slip .18s; }
+@keyframes slip { 0%,100%{transform:translateX(-50%)} 33%{transform:translateX(calc(-50% - 6px))} 66%{transform:translateX(calc(-50% + 6px))} }
+.label { position:absolute; left:50%; bottom:calc(8vh + 72px); transform:translateX(-50%); font-size:15px; opacity:.85; }
+.stats { position:absolute; top:14px; left:14px; background:var(--panel); padding:10px 14px; border-radius:10px; font-size:14px; line-height:1.5; }
+.keys { position:absolute; left:50%; bottom:2vh; transform:translateX(-50%); font-size:13px; opacity:.8; }
+.keys b { display:inline-block; min-width:22px; padding:2px 6px; margin:0 2px; border-radius:4px; background:rgba(255,255,255,.12); text-align:center; }
+.keys b.anchor { background:rgba(155,227,122,.35); }
+.temp { position:absolute; top:14px; right:14px; font-size:11px; opacity:.6; }

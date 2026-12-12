@@ -1,0 +1,159 @@
+// Small fixed-size voxel world with culled faces and per-vertex ambient occlusion.
+// Prototype scale: one region, rebuilt whole on edit. Chunking comes in Phase 2.
+
+import * as THREE from 'three';
+
+export const enum Block { Air = 0, Grass, Dirt, Stone, Log, Leaves, Sand }
+
+const COLORS: Record<number, { top: number; side: number; bottom: number }> = {
+  [Block.Grass]: { top: 0x6fae4f, side: 0x7d5b3b, bottom: 0x6e4f33 },
+  [Block.Dirt]: { top: 0x7d5b3b, side: 0x7d5b3b, bottom: 0x6e4f33 },
+  [Block.Stone]: { top: 0x8d9398, side: 0x858b90, bottom: 0x7a8085 },
+  [Block.Log]: { top: 0xb08a58, side: 0x6b4a2b, bottom: 0xb08a58 },
+  [Block.Leaves]: { top: 0x4b8f3f, side: 0x427f38, bottom: 0x3a7031 },
+  [Block.Sand]: { top: 0xdccb8e, side: 0xd3c285, bottom: 0xc9b87c },
+};
+
+// [normal, 4 corners (CCW from outside)]
+const FACES: { n: [number, number, number]; c: [number, number, number][]; key: 'top' | 'side' | 'bottom' }[] = [
+  { n: [1, 0, 0], c: [[1, 0, 0], [1, 1, 0], [1, 1, 1], [1, 0, 1]], key: 'side' },
+  { n: [-1, 0, 0], c: [[0, 0, 1], [0, 1, 1], [0, 1, 0], [0, 0, 0]], key: 'side' },
+  { n: [0, 1, 0], c: [[0, 1, 0], [0, 1, 1], [1, 1, 1], [1, 1, 0]], key: 'top' },
+  { n: [0, -1, 0], c: [[0, 0, 0], [1, 0, 0], [1, 0, 1], [0, 0, 1]], key: 'bottom' },
+  { n: [0, 0, 1], c: [[1, 0, 1], [1, 1, 1], [0, 1, 1], [0, 0, 1]], key: 'side' },
+  { n: [0, 0, -1], c: [[0, 0, 0], [0, 1, 0], [1, 1, 0], [1, 0, 0]], key: 'side' },
+];
+const AO_LEVELS = [0.45, 0.65, 0.83, 1.0];
+
+function hash3(x: number, y: number, z: number, seed: number): number {
+  let h = (x * 374761393 + y * 668265263 + z * 2147483647 + seed * 144269) | 0;
+  h = Math.imul(h ^ (h >>> 13), 1274126177);
+  return ((h ^ (h >>> 16)) >>> 0) / 4294967296;
+}
+
+function valueNoise(x: number, z: number, seed: number): number {
+  const ix = Math.floor(x), iz = Math.floor(z);
+  const fx = x - ix, fz = z - iz;
+  const s = (t: number) => t * t * (3 - 2 * t);
+  const a = hash3(ix, 0, iz, seed), b = hash3(ix + 1, 0, iz, seed);
+  const c = hash3(ix, 0, iz + 1, seed), d = hash3(ix + 1, 0, iz + 1, seed);
+  const u = s(fx), v = s(fz);
+  return a + (b - a) * u + (c - a) * v + (a - b - c + d) * u * v;
+}
+
+export interface Tree { x: number; z: number; base: number; height: number }
+
+export class VoxelWorld {
+  readonly sx: number; readonly sy: number; readonly sz: number;
+  private data: Uint8Array;
+  readonly trees: Tree[] = [];
+
+  constructor(sx = 64, sy = 32, sz = 64) {
+    this.sx = sx; this.sy = sy; this.sz = sz;
+    this.data = new Uint8Array(sx * sy * sz);
+  }
+
+  get(x: number, y: number, z: number): Block {
+    if (x < 0 || y < 0 || z < 0 || x >= this.sx || y >= this.sy || z >= this.sz) return Block.Air;
+    return this.data[x + this.sx * (z + this.sz * y)];
+  }
+
+  set(x: number, y: number, z: number, b: Block): void {
+    if (x < 0 || y < 0 || z < 0 || x >= this.sx || y >= this.sy || z >= this.sz) return;
+    this.data[x + this.sx * (z + this.sz * y)] = b;
+  }
+
+  heightAt(x: number, z: number): number {
+    for (let y = this.sy - 1; y >= 0; y--) {
+      const b = this.get(x, y, z);
+      if (b !== Block.Air && b !== Block.Leaves && b !== Block.Log) return y;
+    }
+    return 0;
+  }
+
+  generate(seed = 1): void {
+    this.data.fill(0);
+    this.trees.length = 0;
+    for (let x = 0; x < this.sx; x++) {
+      for (let z = 0; z < this.sz; z++) {
+        const n = valueNoise(x / 16, z / 16, seed) * 0.7 + valueNoise(x / 6, z / 6, seed + 7) * 0.3;
+        const h = Math.floor(6 + n * 8);
+        for (let y = 0; y <= h; y++) {
+          let b = Block.Stone;
+          if (y === h) b = h <= 7 ? Block.Sand : Block.Grass;
+          else if (y > h - 3) b = Block.Dirt;
+          this.set(x, y, z, b);
+        }
+      }
+    }
+    for (let x = 3; x < this.sx - 3; x++) {
+      for (let z = 3; z < this.sz - 3; z++) {
+        if (hash3(x, 1, z, seed) > 0.018) continue;
+        const base = this.heightAt(x, z);
+        if (this.get(x, base, z) !== Block.Grass) continue;
+        if (this.trees.some((t) => Math.abs(t.x - x) < 4 && Math.abs(t.z - z) < 4)) continue;
+        const height = 4 + Math.floor(hash3(x, 2, z, seed) * 2);
+        this.plantTree(x, base + 1, z, height);
+        this.trees.push({ x, z, base: base + 1, height });
+      }
+    }
+  }
+
+  private plantTree(x: number, y: number, z: number, h: number): void {
+    const top = y + h - 1;
+    for (let dy = -2; dy <= 1; dy++) {
+      const r = dy >= 0 ? 1 : 2;
+      for (let dx = -r; dx <= r; dx++) for (let dz = -r; dz <= r; dz++) {
+        if (Math.abs(dx) === r && Math.abs(dz) === r && hash3(x + dx, top + dy, z + dz, 3) < 0.5) continue;
+        if (this.get(x + dx, top + dy, z + dz) === Block.Air) this.set(x + dx, top + dy, z + dz, Block.Leaves);
+      }
+    }
+    for (let i = 0; i < h; i++) this.set(x, y + i, z, Block.Log);
+  }
+
+  private solid(x: number, y: number, z: number): number {
+    return this.get(x, y, z) === Block.Air ? 0 : 1;
+  }
+
+  buildGeometry(): THREE.BufferGeometry {
+    const pos: number[] = [], nor: number[] = [], col: number[] = [], idx: number[] = [];
+    const color = new THREE.Color();
+    for (let y = 0; y < this.sy; y++) for (let z = 0; z < this.sz; z++) for (let x = 0; x < this.sx; x++) {
+      const b = this.get(x, y, z);
+      if (b === Block.Air) continue;
+      const pal = COLORS[b];
+      const tint = 0.94 + hash3(x, y, z, 11) * 0.12;
+      for (const f of FACES) {
+        const ox = x + f.n[0], oy = y + f.n[1], oz = z + f.n[2];
+        if (this.solid(ox, oy, oz)) continue;
+        const axis = f.n[0] !== 0 ? 0 : f.n[1] !== 0 ? 1 : 2;
+        const [ta, tb] = [0, 1, 2].filter((a) => a !== axis);
+        const ao: number[] = [];
+        const start = pos.length / 3;
+        for (const c of f.c) {
+          const o = [ox, oy, oz];
+          const da = [0, 0, 0], db = [0, 0, 0];
+          da[ta] = c[ta] ? 1 : -1;
+          db[tb] = c[tb] ? 1 : -1;
+          const s1 = this.solid(o[0] + da[0], o[1] + da[1], o[2] + da[2]);
+          const s2 = this.solid(o[0] + db[0], o[1] + db[1], o[2] + db[2]);
+          const cr = this.solid(o[0] + da[0] + db[0], o[1] + da[1] + db[1], o[2] + da[2] + db[2]);
+          const level = s1 && s2 ? 0 : 3 - (s1 + s2 + cr);
+          ao.push(level);
+          pos.push(x + c[0], y + c[1], z + c[2]);
+          nor.push(f.n[0], f.n[1], f.n[2]);
+          color.setHex(pal[f.key]).multiplyScalar(AO_LEVELS[level] * tint);
+          col.push(color.r, color.g, color.b);
+        }
+        if (ao[0] + ao[2] < ao[1] + ao[3]) idx.push(start + 1, start + 2, start + 3, start + 1, start + 3, start);
+        else idx.push(start, start + 1, start + 2, start, start + 2, start + 3);
+      }
+    }
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+    g.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3));
+    g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
+    g.setIndex(idx);
+    return g;
+  }
+}
