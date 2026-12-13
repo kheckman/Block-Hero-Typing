@@ -4,7 +4,7 @@ Short, living record of decisions, status and next steps. Update every session.
 
 ## Decisions (approved 2026-12-12)
 - **Stack:** TypeScript + Vite + Three.js. Desktop: Tauri v2 (fallback Electron if WebView2 rendering issues).
-- **Hosting:** `typing.heckman.party` (GoDaddy DNS → static host TBD: Vercel or Netlify). Deploys need explicit OK.
+- **Hosting:** Vercel Hobby (team `heckman1`, project `block-hero-typing`, linked to GitHub `main` → every push to main deploys production). Domain `typing.heckman.party` via GoDaddy CNAME. Env vars set in Vercel (URL + publishable key). Not Netlify: free plan is 300 credits/mo shared with dogtags sites, 15 credits per production deploy. Vercel Hobby = non-commercial only.
 - **Repo:** github.com/kheckman/Block-Hero-Typing
 - **Supabase:** shared project **Creeper** (`mqpaicadnirfqxplwuxa`) with the Creeper and Axolotl games. All tables for this game use the prefix `bht_`. Never touch QuestBoard.
 - **Accounts:** guest play by default (local save only, nothing sent to the server). Optional account = **username + password** for cloud sync and leaderboards. Installed (Windows) build needs no account unless the player wants online sync.
