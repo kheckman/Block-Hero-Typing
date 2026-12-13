@@ -17,6 +17,9 @@ import { createAtlas } from './world/textures';
 import { createWater, GrassField, Fireflies } from './world/decor';
 import { Player, Particles } from './game/player';
 import { runPlacement } from './ui/placement';
+import { currentUser, loadCloudSave, pushCloudSave, submitRun } from './net/account';
+import { showAccount } from './ui/account';
+import { showLeaderboard } from './ui/leaderboard';
 import { BASE, DIFF_MULT, points as taskPoints, stars as taskStars } from './game/scoring';
 
 type Mode = 'chop' | 'mine' | 'craft';
@@ -28,6 +31,7 @@ const MAX_HP = 100;
 const hudRoot = document.getElementById('hud')!;
 const canvas = document.getElementById('world') as HTMLCanvasElement;
 const newSeed = () => Math.floor(Math.random() * 1e6);
+let signedIn = false;
 
 /** World + renderer, created once so the start menu has a live backdrop. */
 function createEnv(seed: number, edits?: [number, Block][]) {
@@ -59,11 +63,20 @@ function createEnv(seed: number, edits?: [number, Block][]) {
 type Env = ReturnType<typeof createEnv>;
 
 async function boot(): Promise<void> {
-  const existing = loadSave();
+  const user = await currentUser().catch(() => null);
+  const local = loadSave();
+  const cloud = user ? await loadCloudSave().catch(() => null) : null;
+  // Newest save wins (device vs. online).
+  const existing = cloud && (!local || cloud.savedAt > local.savedAt) ? cloud : local;
+  signedIn = !!user;
   const env = createEnv(existing?.seed ?? newSeed(), existing?.edits);
   env.controls.autoRotate = true;
   env.controls.autoRotateSpeed = 0.6;
-  const choice = await showStartMenu(hudRoot, existing);
+  const choice = await showStartMenu(hudRoot, existing, {
+    who: user?.username ?? null,
+    onAccount: () => showAccount(hudRoot, () => location.reload()),
+    onBoards: () => showLeaderboard(hudRoot),
+  });
   env.controls.autoRotate = false;
   if (choice.kind !== 'continue' && existing) env.reset(newSeed());
   if (choice.kind === 'continue' && existing) startGame(env, existing.difficulty, !!existing.lettersOnly, existing);
@@ -149,6 +162,9 @@ function startGame(env: Env, difficulty: Difficulty, lettersOnly: boolean, save:
   let hp = save?.hp ?? MAX_HP;
   let momentum = 0; // error-free word streak, capped at 5
   let kills = 0;
+  const runId = save?.runId ?? crypto.randomUUID();
+  let keystrokes = save?.keystrokes ?? 0;
+  let lastCloud = 0;
   let totalPoints = save?.points ?? 0;
   let starsEarned = save?.starsEarned ?? 0;
   let tasks = save?.tasks ?? 0;
@@ -189,11 +205,18 @@ function startGame(env: Env, difficulty: Difficulty, lettersOnly: boolean, save:
     return nodesFor(m).filter((t) => topOf(t, b) >= 0).sort((a, c) => d(a) - d(c))[0] ?? null;
   }
 
-  function persist(): void {
-    writeSave({
-      version: 1, seed: env.seed, difficulty, lettersOnly, edits: [...world.edits], inventory: inv, tools: [...tools],
+  function persist(force = false): void {
+    const data: SaveData = {
+      version: 1, runId, keystrokes, seed: env.seed, difficulty, lettersOnly, edits: [...world.edits], inventory: inv, tools: [...tools],
       activeMs: clock.activeMs, points: totalPoints, starsEarned, tasks, skill: skill.toJSON(), savedAt: Date.now(), day: cycle.day, dayT: cycle.t, hp,
-    });
+    };
+    writeSave(data);
+    // Online: push the save and report the run at most once a minute (or when pausing/leaving).
+    if (signedIn && (force || performance.now() - lastCloud > 60_000)) {
+      lastCloud = performance.now();
+      pushCloudSave(data).catch(() => {});
+      submitRun({ runId, difficulty, lettersOnly, points: totalPoints, activeMs: clock.activeMs, tasks, stars: starsEarned, keystrokes }).catch(() => {});
+    }
   }
 
   function blocked(): string | null {
@@ -333,6 +356,7 @@ function startGame(env: Env, difficulty: Difficulty, lettersOnly: boolean, save:
         <small>Third-person view behind your character. Scroll to zoom. Also on the 🎥 button.</small></label>
       <label><input type="checkbox" data-k="cameraFollow"> Camera follows target
         <small>Gently turns the view toward the creature you are fighting.</small></label>
+      <div class="pauselinks"><button data-p="acct">${signedIn ? 'Account' : 'Log in / Create account'}</button><button data-p="boards">Leaderboards</button></div>
       <p><small>Press Esc to resume</small></p>
     </div>`;
   pauseEl.querySelectorAll<HTMLInputElement>('input[data-k]').forEach((cb) => {
@@ -348,6 +372,8 @@ function startGame(env: Env, difficulty: Difficulty, lettersOnly: boolean, save:
     });
   });
   pauseEl.hidden = true;
+  pauseEl.querySelector('[data-p=acct]')!.addEventListener('click', () => showAccount(hudRoot, () => { persist(true); location.reload(); }));
+  pauseEl.querySelector('[data-p=boards]')!.addEventListener('click', () => showLeaderboard(hudRoot, difficulty));
 
   // 3rd-person follow toggle button (also in the pause settings).
   const camBtn = document.createElement('button');
@@ -387,12 +413,13 @@ function startGame(env: Env, difficulty: Difficulty, lettersOnly: boolean, save:
   hudRoot.appendChild(pauseEl);
 
   window.addEventListener('keydown', (e) => {
+    if (document.querySelector('.modal')) return; // typing in a dialog
     clock.input();
     if (e.key === 'Escape') {
       paused = !paused;
       clock.paused = paused;
       pauseEl.hidden = !paused;
-      if (paused) persist();
+      if (paused) persist(true);
       return;
     }
     if (paused) return;
@@ -418,6 +445,7 @@ function startGame(env: Env, difficulty: Difficulty, lettersOnly: boolean, save:
     }
     if (e.ctrlKey || e.metaKey || e.altKey || e.key.length !== 1) return;
     e.preventDefault();
+    keystrokes++;
 
     if (cycle.isNight) {
       const { mob, result } = mobs.input(e.key);
@@ -452,8 +480,8 @@ function startGame(env: Env, difficulty: Difficulty, lettersOnly: boolean, save:
   });
 
   setInterval(() => { if (!paused) persist(); }, 15_000);
-  document.addEventListener('visibilitychange', () => { if (document.hidden) persist(); });
-  window.addEventListener('pagehide', persist);
+  document.addEventListener('visibilitychange', () => { if (document.hidden) persist(true); });
+  window.addEventListener('pagehide', () => persist(true));
 
   if (cycle.isNight) startNight();
   newSession();

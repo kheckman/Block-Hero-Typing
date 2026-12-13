@@ -63,3 +63,26 @@ html, body { margin:0; height:100%; overflow:hidden; background:#9cc7e8; font-fa
 .starpop { position:absolute; left:50%; bottom:calc(8vh + 100px); transform:translateX(-50%); font-size:30px; color:#ffd84a; text-shadow:0 2px 6px rgba(0,0,0,.6); animation: pop 0.9s ease-out forwards; white-space:nowrap; }
 .starpop small { font-size:15px; color:var(--ink); margin-left:8px; }
 @keyframes pop { 0%{opacity:0; transform:translate(-50%,10px) scale(.8)} 20%{opacity:1; transform:translate(-50%,0) scale(1.1)} 70%{opacity:1} 100%{opacity:0; transform:translate(-50%,-24px)} }
+.modal { position:fixed; inset:0; display:flex; align-items:center; justify-content:center; background:rgba(10,12,20,.55); z-index:10; pointer-events:auto; }
+.modalbox { position:relative; background:#1b212d; padding:22px 26px; border-radius:14px; width:min(480px, 92vw); max-height:86vh; overflow:auto; display:flex; flex-direction:column; gap:10px; font-size:15px; }
+.modalbox h2 { margin:0 0 4px; }
+.modalbox p { margin:0; }
+.modalbox .small, .modalbox small { font-size:12px; opacity:.75; }
+.modalbox label { display:flex; flex-direction:column; gap:4px; }
+.modalbox label.check { flex-direction:row; align-items:center; gap:8px; }
+.modalbox input:not([type]) , .modalbox input[type=password] { padding:9px 10px; border-radius:8px; border:1px solid rgba(255,255,255,.2); background:#0f141c; color:var(--ink); font-size:16px; }
+.modalbox button { cursor:pointer; border:0; border-radius:9px; padding:9px 14px; background:rgba(255,255,255,.12); color:var(--ink); font-size:14px; }
+.modalbox button.primary { background:#5c9e3f; }
+.modalbox button.danger { background:#8a3a33; }
+.modalbox button.ghost { background:transparent; border:1px solid rgba(255,255,255,.25); padding:4px 10px; font-size:12px; }
+.modalbox .row { display:flex; gap:10px; }
+.modalbox .err { color:#ff9a8e; min-height:1em; font-size:13px; }
+.modalbox .x { position:absolute; top:10px; right:10px; padding:4px 9px; }
+.tabs { display:flex; gap:6px; flex-wrap:wrap; }
+.tabs button.on { background:#5c9e3f; }
+.board table { width:100%; border-collapse:collapse; }
+.board td { padding:5px 6px; border-bottom:1px solid rgba(255,255,255,.08); }
+.board td.num { text-align:right; font-variant-numeric: tabular-nums; }
+.menu .extras { display:flex; gap:10px; }
+.pauselinks { display:flex; gap:10px; }
+.pauselinks button { cursor:pointer; border:0; border-radius:9px; padding:8px 12px; background:rgba(255,255,255,.12); color:var(--ink); }

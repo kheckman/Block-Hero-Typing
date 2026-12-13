@@ -3,7 +3,9 @@ import { DIFFICULTIES, type Difficulty, type SaveData } from '../game/save';
 export type MenuChoice = { kind: 'continue' } | { kind: 'new'; difficulty: Difficulty; lettersOnly: boolean } | { kind: 'placement'; lettersOnly: boolean };
 
 /** Start screen. Resolves with 'continue' or a new-game setup. */
-export function showStartMenu(root: HTMLElement, save: SaveData | null): Promise<MenuChoice> {
+export interface MenuExtras { who: string | null; onAccount: () => void; onBoards: () => void }
+
+export function showStartMenu(root: HTMLElement, save: SaveData | null, extras: MenuExtras): Promise<MenuChoice> {
   return new Promise((resolve) => {
     const el = document.createElement('div');
     el.className = 'menu';
@@ -20,7 +22,8 @@ export function showStartMenu(root: HTMLElement, save: SaveData | null): Promise
       <button class="ghost" data-v="placement">Not sure? Take a 60-second placement check [P]</button>
       <label class="lo"><input type="checkbox"> Letters &amp; Punctuation Only
         <small>No numbers or symbols. Only letters and ? . , " ' ! : ; — shown on leaderboards. [L]</small></label>
-      <p class="note">Progress saves on this device. Accounts and leaderboards come later.</p>`;
+      <div class="extras"><button class="ghost" data-x="acct">${extras.who ? 'Account: ' + extras.who.replace(/[<>&"]/g, '') : 'Log in / Create account (optional)'}</button><button class="ghost" data-x="boards">Leaderboards</button></div>
+      <p class="note">${extras.who ? 'Progress saves on this device and online.' : 'Playing as a guest: progress saves on this device only.'}</p>`;
     root.appendChild(el);
     const lo = el.querySelector<HTMLInputElement>('.lo input')!;
     const done = (v: Difficulty | 'continue' | 'placement') => {
@@ -31,6 +34,7 @@ export function showStartMenu(root: HTMLElement, save: SaveData | null): Promise
         : { kind: 'new', difficulty: v, lettersOnly: lo.checked });
     };
     const onKey = (e: KeyboardEvent) => {
+      if (document.querySelector('.modal')) return; // typing in a dialog
       if (e.key === 'Enter' && save) done('continue');
       if (e.key.toLowerCase() === 'l') lo.checked = !lo.checked;
       if (e.key.toLowerCase() === 'p') done('placement');
@@ -38,7 +42,9 @@ export function showStartMenu(root: HTMLElement, save: SaveData | null): Promise
       if (i >= 0 && i < DIFFICULTIES.length) done(DIFFICULTIES[i].id);
     };
     window.addEventListener('keydown', onKey);
-    el.querySelectorAll('button').forEach((b) =>
+    el.querySelector('[data-x=acct]')!.addEventListener('click', extras.onAccount);
+    el.querySelector('[data-x=boards]')!.addEventListener('click', extras.onBoards);
+    el.querySelectorAll<HTMLButtonElement>('button[data-v]').forEach((b) =>
       b.addEventListener('click', () => done(b.dataset.v as Difficulty | 'continue' | 'placement')));
   });
 }

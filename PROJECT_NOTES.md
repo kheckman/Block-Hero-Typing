@@ -16,7 +16,7 @@ Short, living record of decisions, status and next steps. Update every session.
 - **Targeting:** auto-target nearest ON by default (never switches mid-word); camera follow OFF by default. Off-screen creatures show edge arrows.
 - **Completion time:** active time only (focused, unpaused, input within last 60 s). Stored in save. Difficulty locked per ranked run.
 - **Points:** base × accuracy² × clamp(netWPM / tierTargetWPM, 0.5, 1.5) × difficulty (1.0 / 1.25 / 1.5 / 2.0). Assisted tasks get a reduced multiplier.
-- **Validation:** Supabase Edge Function; ordered checkpoints, min plausible task times, WPM caps, keystroke-timing sanity, rate limits, flag-and-hide. Scripted human-like input can still pass — not cheat-proof.
+- **Validation:** Postgres SECURITY DEFINER function `bht_submit_run` (matches the Creeper/Axolotl RPC pattern; no Edge Function to deploy); ordered checkpoints, min plausible task times, WPM caps, keystroke-timing sanity, rate limits, flag-and-hide. Scripted human-like input can still pass — not cheat-proof.
 - **Audio/art:** free first (CC0 preferred; CC-BY only with in-game credits). Every placeholder labeled `TEMP`. No synthesized beeps as final audio. Nothing purchased without OK.
 
 ## Status
@@ -28,7 +28,11 @@ Short, living record of decisions, status and next steps. Update every session.
   - [x] Step 3: optional 60 s placement check (climbs tiers; pass = ≥90% acc and ≥80% target WPM) sets difficulty + start tier; 1–3 stars and points per task (kill bonuses), saved.
   - [x] Visual test: procedural block textures, water, swaying grass, player character, particles, fireflies, 3rd-person follow camera (🎥).
   - Known: character walks through trees (no pathfinding yet → Phase 4).
-- [ ] Phase 3: accounts, cloud save, leaderboards (schema change → needs OK).
+- [ ] Phase 3: accounts, cloud save, leaderboards.
+  - [x] Migration written: `supabase/migrations/20261213000000_bht_phase3.sql` (bht_profiles, bht_saves, bht_runs, RLS, RPCs). Dry-run in a rolled-back transaction passed; NOT yet applied.
+  - [x] Client: supabase-js, username/password account modal, generated public names + opt-in, cloud save (newest wins), run submission each minute, leaderboard modal (points/time × difficulty × All/Standard/Letters), account deletion.
+  - [x] Applied `bht_phase3` + `bht_phase3_fix` (NULL flagged bug; explicit table grants — this project does NOT auto-grant Data API privileges, always add grants). `.env.local` written. Confirm email off.
+  - [x] Owner end-to-end test passed (account, opt-in, run submit, leaderboard).
 - [ ] Phase 4: content + dragon boss. Phase 5: Tauri installer, signing, deploy. Phase 6: final audio/art.
 
 ## Research

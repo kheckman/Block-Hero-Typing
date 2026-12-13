@@ -13,6 +13,9 @@ export const DIFFICULTIES: { id: Difficulty; label: string; startTier: 0 | 2 | 3
 
 export interface SaveData {
   version: 1;
+  /** Identifies this playthrough on leaderboards. */
+  runId?: string;
+  keystrokes?: number;
   seed: number;
   difficulty: Difficulty;
   /** Letters & Punctuation Only: no numbers or symbols beyond ? . , " ' ! : ; — fixed per run, shown on leaderboards. */
