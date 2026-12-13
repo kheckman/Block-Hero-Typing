@@ -22,6 +22,8 @@ export class SkillModel {
   tier: TierId;
   samples = 0;
   failStreak = 0;
+  /** Highest tier allowed. 3 in Letters & Punctuation Only mode (no numbers/symbols). */
+  maxTier: TierId = 5;
   readonly keyMiss = new Map<string, number>(); // decayed miss counts
 
   constructor(startTier: TierId = 0) {
@@ -38,6 +40,17 @@ export class SkillModel {
     for (const [k, n] of missed) this.keyMiss.set(k, (this.keyMiss.get(k) ?? 0) + n);
     this.failStreak = success ? 0 : this.failStreak + 1;
     this.adjustTier();
+  }
+
+  toJSON() {
+    return { wpm: this.wpm, accuracy: this.accuracy, tier: this.tier, samples: this.samples, keyMiss: [...this.keyMiss] };
+  }
+
+  static fromJSON(j: ReturnType<SkillModel['toJSON']>): SkillModel {
+    const m = new SkillModel(j.tier as TierId);
+    m.wpm = j.wpm; m.accuracy = j.accuracy; m.samples = j.samples;
+    for (const [k, v] of j.keyMiss) m.keyMiss.set(k, v);
+    return m;
   }
 
   /** 1.0 = on target for the tier. Used for pacing and points. */
@@ -62,7 +75,7 @@ export class SkillModel {
   private adjustTier(): void {
     if (this.samples < 8) return; // need enough evidence
     const target = TIERS[this.tier].targetWpm;
-    if (this.accuracy >= 0.95 && this.wpm >= target && this.tier < 5) {
+    if (this.accuracy >= 0.95 && this.wpm >= target && this.tier < this.maxTier) {
       this.tier = (this.tier + 1) as TierId;
       this.samples = 4; // keep some history, require fresh evidence
     } else if ((this.accuracy < 0.8 || this.assist) && this.tier > 0) {

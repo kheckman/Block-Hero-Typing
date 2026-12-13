@@ -18,7 +18,8 @@ export function createScene(canvas: HTMLCanvasElement, center: THREE.Vector3, ex
   const camera = new THREE.PerspectiveCamera(55, window.innerWidth / window.innerHeight, 0.1, 500);
   camera.position.set(center.x + extent * 0.55, center.y + extent * 0.45, center.z + extent * 0.55);
 
-  scene.add(new THREE.HemisphereLight(0xdfefff, 0x5a4a35, 1.1));
+  const hemi = new THREE.HemisphereLight(0xdfefff, 0x5a4a35, 1.1);
+  scene.add(hemi);
   const sun = new THREE.DirectionalLight(0xfff1d6, 2.2);
   sun.position.set(center.x + extent * 0.4, center.y + extent, center.z + extent * 0.2);
   sun.target.position.copy(center);
@@ -35,7 +36,7 @@ export function createScene(canvas: HTMLCanvasElement, center: THREE.Vector3, ex
   controls.target.copy(center);
   controls.enableDamping = true;
   controls.maxPolarAngle = Math.PI * 0.47;
-  controls.minDistance = 8;
+  controls.minDistance = 3;
   controls.maxDistance = extent * 1.4;
 
   window.addEventListener('resize', () => {
@@ -44,5 +45,5 @@ export function createScene(canvas: HTMLCanvasElement, center: THREE.Vector3, ex
     renderer.setSize(window.innerWidth, window.innerHeight);
   });
 
-  return { renderer, scene, camera, controls, sun };
+  return { renderer, scene, camera, controls, sun, hemi };
 }

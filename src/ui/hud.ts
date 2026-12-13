@@ -11,6 +11,7 @@ export class Hud {
   private label: HTMLDivElement;
   private stats: HTMLDivElement;
   private keys: HTMLDivElement;
+  private panel: HTMLDivElement;
 
   constructor(root: HTMLElement) {
     root.innerHTML = `
@@ -18,11 +19,19 @@ export class Hud {
       <div class="temp">PROTOTYPE · placeholder colors · no audio yet</div>
       <div class="label"></div>
       <div class="prompt"></div>
-      <div class="keys"></div>`;
+      <div class="keys"></div>
+      <div class="panel" hidden></div>`;
     this.stats = root.querySelector('.stats')!;
     this.label = root.querySelector('.label')!;
     this.prompt = root.querySelector('.prompt')!;
     this.keys = root.querySelector('.keys')!;
+    this.panel = root.querySelector('.panel')!;
+  }
+
+  /** Raw HTML panel (callers escape user-facing text). Pass null to hide. */
+  setPanel(html: string | null): void {
+    this.panel.hidden = html === null;
+    if (html !== null) this.panel.innerHTML = html;
   }
 
   showSession(s: TypingSession, label: string, showHomeRow: boolean): void {
@@ -41,6 +50,15 @@ export class Hud {
       : '';
   }
 
+  /** Brief floating rating above the prompt. */
+  pop(main: string, sub: string): void {
+    const el = document.createElement('div');
+    el.className = 'starpop';
+    el.innerHTML = `${esc(main)}<small>${esc(sub)}</small>`;
+    this.prompt.parentElement!.appendChild(el);
+    setTimeout(() => el.remove(), 950);
+  }
+
   slip(): void {
     this.prompt.classList.remove('slip');
     void this.prompt.offsetWidth; // restart animation
@@ -48,6 +66,6 @@ export class Hud {
   }
 
   setStats(lines: string[]): void {
-    this.stats.innerHTML = lines.map(esc).join('<br>');
+    this.stats.innerHTML = lines.join('<br>');
   }
 }

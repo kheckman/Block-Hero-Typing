@@ -1,0 +1,231 @@
+// Night creatures (original): Gloomling (small, fast) and Bramblback (big, tough).
+// Each carries a word; typing its first letter locks on, finishing the word hits it.
+import * as THREE from 'three';
+import type { VoxelWorld } from '../world/voxel';
+import { TypingSession } from '../typing/engine';
+
+export type MobKind = 'gloomling' | 'bramblback';
+
+const KINDS: Record<MobKind, { hp: number; speed: number; hit: number; scale: number }> = {
+  gloomling: { hp: 1, speed: 1.7, hit: 8, scale: 1 },
+  bramblback: { hp: 3, speed: 0.9, hit: 15, scale: 1 },
+};
+
+export interface Mob {
+  kind: MobKind;
+  group: THREE.Group;
+  body: THREE.Mesh;
+  hp: number;
+  session: TypingSession;
+  label: HTMLDivElement;
+  pointer: HTMLDivElement; // edge indicator when off-screen
+  x: number; z: number;
+  speed: number;
+  attackCd: number;
+  flash: number;
+  dying: number; // >0 while playing death shrink
+}
+
+function box(w: number, h: number, d: number, color: number, basic = false): THREE.Mesh {
+  const mat = basic ? new THREE.MeshBasicMaterial({ color }) : new THREE.MeshLambertMaterial({ color });
+  const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat);
+  m.castShadow = true;
+  return m;
+}
+
+function buildMob(kind: MobKind): { group: THREE.Group; body: THREE.Mesh } {
+  const g = new THREE.Group();
+  let body: THREE.Mesh;
+  if (kind === 'gloomling') {
+    body = box(0.8, 0.8, 0.8, 0x3b2a55);
+    body.position.y = 0.4;
+    const e1 = box(0.16, 0.16, 0.05, 0xb8f0ff, true), e2 = e1.clone();
+    e1.position.set(-0.18, 0.5, 0.41); e2.position.set(0.18, 0.5, 0.41);
+    g.add(body, e1, e2);
+  } else {
+    body = box(1.2, 0.9, 1.6, 0x4d5a2c);
+    body.position.y = 0.55;
+    g.add(body);
+    for (let i = 0; i < 4; i++) {
+      const s = box(0.22, 0.4, 0.22, 0x6b4a2b);
+      s.position.set(i % 2 ? 0.25 : -0.25, 1.15, -0.5 + i * 0.33);
+      g.add(s);
+    }
+    const e1 = box(0.18, 0.12, 0.05, 0xffa640, true), e2 = e1.clone();
+    e1.position.set(-0.3, 0.75, 0.81); e2.position.set(0.3, 0.75, 0.81);
+    g.add(e1, e2);
+    for (const [lx, lz] of [[-0.45, 0.6], [0.45, 0.6], [-0.45, -0.6], [0.45, -0.6]]) {
+      const leg = box(0.28, 0.3, 0.28, 0x3c4622);
+      leg.position.set(lx, 0.15, lz);
+      g.add(leg);
+    }
+  }
+  return { group: g, body };
+}
+
+export class MobManager {
+  readonly mobs: Mob[] = [];
+  locked: Mob | null = null;
+  autoTarget = false;
+  private v = new THREE.Vector3();
+
+  constructor(
+    private scene: THREE.Scene,
+    private world: VoxelWorld,
+    private labels: HTMLElement,
+    private camp: THREE.Vector3,
+  ) {}
+
+  get alive(): Mob[] { return this.mobs.filter((m) => m.dying === 0); }
+
+  /** Word whose first letter no other living mob uses (falls back after a few tries). */
+  uniqueWord(make: () => string): string {
+    let w = make();
+    for (let i = 0; i < 12 && this.alive.some((m) => m.session.target[0] === w[0]); i++) w = make();
+    return w;
+  }
+
+  spawn(kind: MobKind, word: string, speedScale: number): void {
+    const { group, body } = buildMob(kind);
+    const a = Math.random() * Math.PI * 2;
+    const r = 27;
+    const x = THREE.MathUtils.clamp(this.camp.x + Math.cos(a) * r, 1, this.world.sx - 2);
+    const z = THREE.MathUtils.clamp(this.camp.z + Math.sin(a) * r, 1, this.world.sz - 2);
+    const label = document.createElement('div');
+    label.className = 'moblabel';
+    const pointer = document.createElement('div');
+    pointer.className = 'mobpointer';
+    this.labels.append(label, pointer);
+    const mob: Mob = {
+      kind, group, body, hp: KINDS[kind].hp, session: new TypingSession(word), label, pointer,
+      x, z, speed: KINDS[kind].speed * speedScale, attackCd: 0, flash: 0, dying: 0,
+    };
+    this.scene.add(group);
+    this.mobs.push(mob);
+    this.renderLabel(mob);
+  }
+
+  /** Route a typed character. Returns the mob it went to (or null) and the result. */
+  input(ch: string): { mob: Mob | null; result: 'correct' | 'wrong' | 'done' | 'none' } {
+    // Nothing typed on the current target yet and the key starts another creature's word: switch to it.
+    if (this.locked && this.locked.session.pos === 0 && this.locked.session.target[0] !== ch
+        && this.alive.some((m) => m.session.target[0] === ch)) {
+      this.setLock(null);
+    }
+    if (!this.locked) {
+      const cands = this.alive.filter((m) => m.session.target[0] === ch);
+      if (!cands.length) return { mob: null, result: this.alive.length ? 'wrong' : 'none' };
+      cands.sort((a, b) => this.distToCamp(a) - this.distToCamp(b));
+      this.setLock(cands[0]);
+    }
+    const mob = this.locked!; // set just above
+    const r = mob.session.input(ch);
+    this.renderLabel(mob);
+    return { mob, result: r === 'ignored' ? 'none' : r };
+  }
+
+  /** Apply damage after a finished word. Returns true if the mob was defeated. */
+  hit(mob: Mob, dmg: number, nextWord: () => string): boolean {
+    mob.hp -= dmg;
+    mob.flash = 0.15;
+    const back = this.v.set(mob.x - this.camp.x, 0, mob.z - this.camp.z).normalize();
+    mob.x += back.x * 1.2; mob.z += back.z * 1.2;
+    this.locked = null;
+    if (mob.hp <= 0.001) {
+      mob.dying = 0.35;
+      mob.label.remove();
+      mob.pointer.remove();
+      return true;
+    }
+    mob.session = new TypingSession(this.uniqueWord(nextWord));
+    this.renderLabel(mob);
+    return false;
+  }
+
+  clearAll(): void {
+    for (const m of this.mobs) { this.scene.remove(m.group); m.label.remove(); m.pointer.remove(); }
+    this.mobs.length = 0;
+    this.locked = null;
+  }
+
+  private setLock(m: Mob | null): void {
+    const prev = this.locked;
+    this.locked = m;
+    if (prev) this.renderLabel(prev);
+    if (m) this.renderLabel(m);
+  }
+
+  /** Auto-target: lock the nearest creature, but never while a word is partly typed. */
+  private autoLock(): void {
+    if (!this.autoTarget) return;
+    if (this.locked && this.locked.session.pos > 0) return;
+    const alive = this.alive;
+    if (!alive.length) return;
+    const near = alive.reduce((a, b) => (this.distToCamp(b) < this.distToCamp(a) ? b : a));
+    if (near !== this.locked) this.setLock(near);
+  }
+
+  /** Move, attack, animate. Returns damage dealt to the camp this frame. */
+  update(dt: number, t: number, camera: THREE.Camera, damageTakenScale: number): number {
+    let dmg = 0;
+    this.autoLock();
+    for (const m of [...this.mobs]) {
+      if (m.dying > 0) {
+        m.dying -= dt;
+        m.group.scale.setScalar(Math.max(0.01, m.dying / 0.35));
+        if (m.dying <= 0) { this.scene.remove(m.group); this.mobs.splice(this.mobs.indexOf(m), 1); }
+        continue;
+      }
+      const d = this.distToCamp(m);
+      if (d > 2.2) {
+        const step = Math.min(m.speed * dt, d - 2.2);
+        m.x += ((this.camp.x - m.x) / d) * step;
+        m.z += ((this.camp.z - m.z) / d) * step;
+      } else {
+        m.attackCd -= dt;
+        if (m.attackCd <= 0) { dmg += KINDS[m.kind].hit * damageTakenScale; m.attackCd = 1.5; }
+      }
+      const gy = this.world.heightAt(Math.floor(m.x), Math.floor(m.z)) + 1;
+      const hop = m.kind === 'gloomling' ? Math.abs(Math.sin(t / 120)) * 0.3 : 0;
+      m.group.position.set(m.x + 0.5, gy + hop, m.z + 0.5);
+      m.group.lookAt(this.camp.x + 0.5, gy, this.camp.z + 0.5);
+      m.flash = Math.max(0, m.flash - dt);
+      (m.body.material as THREE.MeshLambertMaterial).emissive.setHex(m.flash > 0 ? 0xffffff : 0x000000);
+      this.placeLabel(m, camera);
+    }
+    return dmg;
+  }
+
+  private distToCamp(m: Mob): number { return Math.hypot(m.x - this.camp.x, m.z - this.camp.z); }
+
+  private renderLabel(m: Mob): void {
+    const s = m.session;
+    const esc = (x: string) => x.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+    m.label.innerHTML = `<span class="done">${esc(s.target.slice(0, s.pos))}</span>${esc(s.target.slice(s.pos))}`;
+    m.label.classList.toggle('locked', this.locked === m);
+    m.pointer.classList.toggle('locked', this.locked === m);
+    m.pointer.innerHTML = `<i>➤</i><span>${esc(s.target.slice(s.pos, s.pos + 1) || '•')}</span>`;
+  }
+
+  private placeLabel(m: Mob, camera: THREE.Camera): void {
+    this.v.set(m.x + 0.5, m.group.position.y + (m.kind === 'gloomling' ? 1.4 : 1.9), m.z + 0.5).project(camera);
+    const W = window.innerWidth, H = window.innerHeight;
+    const behind = this.v.z > 1;
+    const onScreen = !behind && Math.abs(this.v.x) < 0.95 && Math.abs(this.v.y) < 0.92;
+    m.label.style.display = onScreen ? '' : 'none';
+    m.pointer.style.display = onScreen ? 'none' : '';
+    if (onScreen) {
+      m.label.style.transform = `translate(${(this.v.x * 0.5 + 0.5) * W}px, ${(-this.v.y * 0.5 + 0.5) * H}px) translate(-50%, -100%)`;
+      return;
+    }
+    // Edge indicator: direction from screen center, flipped when the creature is behind the camera.
+    let x = behind ? -this.v.x : this.v.x, y = behind ? -this.v.y : this.v.y;
+    if (Math.abs(x) < 1e-3 && Math.abs(y) < 1e-3) y = -1;
+    const k = 0.88 / Math.max(Math.abs(x), Math.abs(y));
+    x *= k; y *= k;
+    const px = (x * 0.5 + 0.5) * W, py = (-y * 0.5 + 0.5) * H;
+    const angle = Math.atan2(-y, x);
+    m.pointer.style.transform = `translate(${px}px, ${py}px) translate(-50%, -50%)`;
+    (m.pointer.firstElementChild as HTMLElement | null)?.style.setProperty('transform', `rotate(${angle}rad)`);
+  }
+}

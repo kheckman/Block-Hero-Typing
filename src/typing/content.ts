@@ -27,3 +27,27 @@ export function pickPrompt(tier: TierId, weakKeys: string[] = [], avoid?: string
   }
   return pool[0];
 }
+
+export type Activity = 'gather' | 'craft' | 'combat';
+const SYMBOLS = ['[', ']', '(', ')', '#', '+', '='];
+
+function pick<T>(a: T[]): T { return a[Math.floor(Math.random() * a.length)]; }
+
+/**
+ * Activity decides the kind of text; tier decides how hard it is.
+ * gather = single words, craft = phrases/sentences, combat = short bursts.
+ */
+export function promptFor(activity: Activity, tier: TierId, weakKeys: string[] = [], avoid?: string): string {
+  if (tier <= 2) {
+    if (activity === 'craft') {
+      return [0, 1, 2].map(() => pickPrompt(tier, weakKeys)).join(' ');
+    }
+    return pickPrompt(tier, weakKeys, avoid);
+  }
+  if (activity === 'craft') return pickPrompt(tier, weakKeys, avoid);
+  const w = pick(ACTIVITY_WORDS[activity]);
+  if (tier === 3) return w[0].toUpperCase() + w.slice(1);
+  if (tier === 4) return `${w} ${2 + Math.floor(Math.random() * 98)}`;
+  const s = pick(SYMBOLS);
+  return s === '[' ? `[${w}]` : s === '(' ? `(${w})` : `${w}${s}${Math.floor(Math.random() * 10)}`;
+}

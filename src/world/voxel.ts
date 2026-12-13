@@ -5,13 +5,16 @@ import * as THREE from 'three';
 
 export const enum Block { Air = 0, Grass, Dirt, Stone, Log, Leaves, Sand }
 
-const COLORS: Record<number, { top: number; side: number; bottom: number }> = {
-  [Block.Grass]: { top: 0x6fae4f, side: 0x7d5b3b, bottom: 0x6e4f33 },
-  [Block.Dirt]: { top: 0x7d5b3b, side: 0x7d5b3b, bottom: 0x6e4f33 },
-  [Block.Stone]: { top: 0x8d9398, side: 0x858b90, bottom: 0x7a8085 },
-  [Block.Log]: { top: 0xb08a58, side: 0x6b4a2b, bottom: 0xb08a58 },
-  [Block.Leaves]: { top: 0x4b8f3f, side: 0x427f38, bottom: 0x3a7031 },
-  [Block.Sand]: { top: 0xdccb8e, side: 0xd3c285, bottom: 0xc9b87c },
+import { Tile, tileUV } from './textures';
+
+// Texture tile per block per face kind.
+const TILES: Record<number, { top: Tile; side: Tile; bottom: Tile }> = {
+  [Block.Grass]: { top: Tile.GrassTop, side: Tile.GrassSide, bottom: Tile.Dirt },
+  [Block.Dirt]: { top: Tile.Dirt, side: Tile.Dirt, bottom: Tile.Dirt },
+  [Block.Stone]: { top: Tile.Stone, side: Tile.Stone, bottom: Tile.Stone },
+  [Block.Log]: { top: Tile.LogTop, side: Tile.LogSide, bottom: Tile.LogTop },
+  [Block.Leaves]: { top: Tile.Leaves, side: Tile.Leaves, bottom: Tile.Leaves },
+  [Block.Sand]: { top: Tile.Sand, side: Tile.Sand, bottom: Tile.Sand },
 };
 
 // [normal, 4 corners (CCW from outside)]
@@ -47,6 +50,8 @@ export class VoxelWorld {
   readonly sx: number; readonly sy: number; readonly sz: number;
   private data: Uint8Array;
   readonly trees: Tree[] = [];
+  readonly rocks: Tree[] = [];
+  readonly edits = new Map<number, Block>();
 
   constructor(sx = 64, sy = 32, sz = 64) {
     this.sx = sx; this.sy = sy; this.sz = sz;
@@ -63,6 +68,16 @@ export class VoxelWorld {
     this.data[x + this.sx * (z + this.sz * y)] = b;
   }
 
+  /** Player-made change: recorded so it can be saved and replayed on load. */
+  edit(x: number, y: number, z: number, b: Block): void {
+    this.set(x, y, z, b);
+    this.edits.set(x + this.sx * (z + this.sz * y), b);
+  }
+
+  applyEdits(list: [number, Block][]): void {
+    for (const [i, b] of list) { this.data[i] = b; this.edits.set(i, b); }
+  }
+
   heightAt(x: number, z: number): number {
     for (let y = this.sy - 1; y >= 0; y--) {
       const b = this.get(x, y, z);
@@ -74,6 +89,8 @@ export class VoxelWorld {
   generate(seed = 1): void {
     this.data.fill(0);
     this.trees.length = 0;
+    this.rocks.length = 0;
+    this.edits.clear();
     for (let x = 0; x < this.sx; x++) {
       for (let z = 0; z < this.sz; z++) {
         const n = valueNoise(x / 16, z / 16, seed) * 0.7 + valueNoise(x / 6, z / 6, seed + 7) * 0.3;
@@ -92,10 +109,23 @@ export class VoxelWorld {
         const base = this.heightAt(x, z);
         if (this.get(x, base, z) !== Block.Grass) continue;
         if (this.trees.some((t) => Math.abs(t.x - x) < 4 && Math.abs(t.z - z) < 4)) continue;
-        const height = 4 + Math.floor(hash3(x, 2, z, seed) * 2);
+        const height = 5 + Math.floor(hash3(x, 2, z, seed) * 2);
         this.plantTree(x, base + 1, z, height);
         this.trees.push({ x, z, base: base + 1, height });
       }
+    }
+    this.placeRocks(seed);
+  }
+
+  private placeRocks(seed: number): void {
+    for (let x = 2; x < this.sx - 2; x++) for (let z = 2; z < this.sz - 2; z++) {
+      if (hash3(x, 5, z, seed) > 0.012) continue;
+      const base = this.heightAt(x, z);
+      if (this.get(x, base, z) !== Block.Grass || this.get(x, base + 1, z) !== Block.Air) continue;
+      if ([...this.trees, ...this.rocks].some((t) => Math.abs(t.x - x) < 3 && Math.abs(t.z - z) < 3)) continue;
+      const height = 1 + Math.floor(hash3(x, 6, z, seed) * 2);
+      for (let i = 1; i <= height; i++) this.set(x, base + i, z, Block.Stone);
+      this.rocks.push({ x, z, base: base + 1, height });
     }
   }
 
@@ -116,19 +146,19 @@ export class VoxelWorld {
   }
 
   buildGeometry(): THREE.BufferGeometry {
-    const pos: number[] = [], nor: number[] = [], col: number[] = [], idx: number[] = [];
-    const color = new THREE.Color();
+    const pos: number[] = [], nor: number[] = [], col: number[] = [], uv: number[] = [], idx: number[] = [];
     for (let y = 0; y < this.sy; y++) for (let z = 0; z < this.sz; z++) for (let x = 0; x < this.sx; x++) {
       const b = this.get(x, y, z);
       if (b === Block.Air) continue;
-      const pal = COLORS[b];
-      const tint = 0.94 + hash3(x, y, z, 11) * 0.12;
+      const tiles = TILES[b];
+      const tint = 0.95 + hash3(x, y, z, 11) * 0.1;
       for (const f of FACES) {
         const ox = x + f.n[0], oy = y + f.n[1], oz = z + f.n[2];
         if (this.solid(ox, oy, oz)) continue;
         const axis = f.n[0] !== 0 ? 0 : f.n[1] !== 0 ? 1 : 2;
         const [ta, tb] = [0, 1, 2].filter((a) => a !== axis);
         const ao: number[] = [];
+        const [u0, v0, u1, v1] = tileUV(tiles[f.key]);
         const start = pos.length / 3;
         for (const c of f.c) {
           const o = [ox, oy, oz];
@@ -142,8 +172,12 @@ export class VoxelWorld {
           ao.push(level);
           pos.push(x + c[0], y + c[1], z + c[2]);
           nor.push(f.n[0], f.n[1], f.n[2]);
-          color.setHex(pal[f.key]).multiplyScalar(AO_LEVELS[level] * tint);
-          col.push(color.r, color.g, color.b);
+          const shade = AO_LEVELS[level] * tint;
+          col.push(shade, shade, shade);
+          // Side faces: u runs horizontally, v = height, so grass edges stay on top.
+          const cu = axis === 0 ? c[2] : c[0];
+          const cv = axis === 1 ? c[2] : c[1];
+          uv.push(u0 + (u1 - u0) * cu, v0 + (v1 - v0) * cv);
         }
         if (ao[0] + ao[2] < ao[1] + ao[3]) idx.push(start + 1, start + 2, start + 3, start + 1, start + 3, start);
         else idx.push(start, start + 1, start + 2, start, start + 2, start + 3);
@@ -153,6 +187,7 @@ export class VoxelWorld {
     g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
     g.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3));
     g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
+    g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
     g.setIndex(idx);
     return g;
   }

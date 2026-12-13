@@ -12,15 +12,22 @@ Short, living record of decisions, status and next steps. Update every session.
   - No email means no self-service password reset. Options: accept, or add an optional recovery email later.
   - Login username is private. Public leaderboard name is generated (adjective + creature + number). No chat, no free text shown publicly.
 - **Difficulty:** activity sets content type (gather = words, craft = sentences, combat = bursts, boss = mixed); player tier sets difficulty within it. Start choice Beginner/Intermediate/Advanced/Expert + optional placement; silent calibration during first minute.
+- **Letters & Punctuation Only mode:** chosen at new game, fixed per run, saved as `lettersOnly`. Caps tier at 3 (no numbers/symbols; allowed punctuation ? . , " ' ! : ;). Leaderboards store a `letters_only` flag per entry; board filter: All / Standard / Letters only, with a badge on entries.
+- **Targeting:** auto-target nearest ON by default (never switches mid-word); camera follow OFF by default. Off-screen creatures show edge arrows.
 - **Completion time:** active time only (focused, unpaused, input within last 60 s). Stored in save. Difficulty locked per ranked run.
 - **Points:** base × accuracy² × clamp(netWPM / tierTargetWPM, 0.5, 1.5) × difficulty (1.0 / 1.25 / 1.5 / 2.0). Assisted tasks get a reduced multiplier.
 - **Validation:** Supabase Edge Function; ordered checkpoints, min plausible task times, WPM caps, keystroke-timing sanity, rate limits, flag-and-hide. Scripted human-like input can still pass — not cheat-proof.
 - **Audio/art:** free first (CC0 preferred; CC-BY only with in-game credits). Every placeholder labeled `TEMP`. No synthesized beeps as final audio. Nothing purchased without OK.
 
 ## Status
-- [x] Phase 0: repo initialized locally (not yet committed/pushed), `.gitignore`, `.env.example`, these notes.
+- [x] Phase 0: repo initialized; local commit 1c2ff8a (not pushed — push at end of each phase), `.gitignore`, `.env.example`, these notes.
 - [x] Phase 1 (in progress): typing engine, adaptive skill model, TEMP word pools, voxel meadow with AO + shadows, type-to-chop demo. Builds clean (`npm run build`).
-- [ ] Phase 2: playable slice — day/night, crafting, 2 mob types, placement check, local save/resume.
+- [ ] Phase 2: playable slice.
+  - [x] Step 1: start menu + difficulty, local save/resume (localStorage, world edits replayed from seed), active-time clock, Tab modes Chop/Mine/Craft, recipes (Timber Pick, Torch ×4, Flint Blade), activity-based prompts.
+  - [x] Step 2: day/night (3 min day, 90 s night, active time), campfire camp, Gloomling + Bramblback, ZType-style lock-on combat, damage = weapon × acc² × speed × momentum, HP + gentle knockout, Esc pause, live menu backdrop. Dev: F2 jumps to dusk.
+  - [x] Step 3: optional 60 s placement check (climbs tiers; pass = ≥90% acc and ≥80% target WPM) sets difficulty + start tier; 1–3 stars and points per task (kill bonuses), saved.
+  - [x] Visual test: procedural block textures, water, swaying grass, player character, particles, fireflies, 3rd-person follow camera (🎥).
+  - Known: character walks through trees (no pathfinding yet → Phase 4).
 - [ ] Phase 3: accounts, cloud save, leaderboards (schema change → needs OK).
 - [ ] Phase 4: content + dragon boss. Phase 5: Tauri installer, signing, deploy. Phase 6: final audio/art.
 
