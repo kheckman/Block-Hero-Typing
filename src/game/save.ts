@@ -13,6 +13,12 @@ export const DIFFICULTIES: { id: Difficulty; label: string; startTier: 0 | 2 | 3
 
 export interface SaveData {
   version: 1;
+  /** Day 1 tutorial finished (or skipped). The real run starts on Day 2. */
+  tutorialDone?: boolean;
+  seenLevelUp?: boolean;
+  lessons?: string[];
+  /** Player chose to skip the tutorial: no guided menu walkthroughs or freeze lessons. */
+  skipGuides?: boolean;
   /** Identifies this playthrough on leaderboards. */
   runId?: string;
   keystrokes?: number;
@@ -30,6 +36,9 @@ export interface SaveData {
   day?: number;
   dayT?: number;
   hp?: number;
+  quests?: { idx: number; progress: number };
+  saplings?: { x: number; z: number; stage: number; growMs: number }[];
+  farm?: { x: number; z: number; stage: number; watered: boolean; growMs: number }[];
   skill: ReturnType<SkillModel['toJSON']>;
   savedAt: number;
 }

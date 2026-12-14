@@ -27,13 +27,16 @@ Short, living record of decisions, status and next steps. Update every session.
   - [x] Step 2: day/night (3 min day, 90 s night, active time), campfire camp, Gloomling + Bramblback, ZType-style lock-on combat, damage = weapon × acc² × speed × momentum, HP + gentle knockout, Esc pause, live menu backdrop. Dev: F2 jumps to dusk.
   - [x] Step 3: optional 60 s placement check (climbs tiers; pass = ≥90% acc and ≥80% target WPM) sets difficulty + start tier; 1–3 stars and points per task (kill bonuses), saved.
   - [x] Visual test: procedural block textures, water, swaying grass, player character, particles, fireflies, 3rd-person follow camera (🎥).
-  - Known: character walks through trees (no pathfinding yet → Phase 4).
+
 - [ ] Phase 3: accounts, cloud save, leaderboards.
   - [x] Migration written: `supabase/migrations/20261213000000_bht_phase3.sql` (bht_profiles, bht_saves, bht_runs, RLS, RPCs). Dry-run in a rolled-back transaction passed; NOT yet applied.
   - [x] Client: supabase-js, username/password account modal, generated public names + opt-in, cloud save (newest wins), run submission each minute, leaderboard modal (points/time × difficulty × All/Standard/Letters), account deletion.
   - [x] Applied `bht_phase3` + `bht_phase3_fix` (NULL flagged bug; explicit table grants — this project does NOT auto-grant Data API privileges, always add grants). `.env.local` written. Confirm email off.
   - [x] Owner end-to-end test passed (account, opt-in, run submit, leaderboard).
-- [ ] Phase 4: content + dragon boss. Phase 5: Tauri installer, signing, deploy. Phase 6: final audio/art.
+- [ ] Phase 4: content + dragon boss.
+  - [x] Pathfinding (A*), follow camera + tightness slider, see-through cutout, action menu (Tab, guided mode), walk-then-type, arrow-key retargeting, workbench, Sunroot farming + tree replanting, camp wall + creature wall-breaking, night scaling by difficulty, night crafting/building, camp NPCs (Wren/Brannoc/Pip), quests.
+  - [x] Scripted Day-1 tutorial (`runTutorial` in main.ts): type-to-act tree, camera lesson, guided menus, crafting, mining + arrow retarget, no-fail Night 1 (NPC save demo), clock starts Day 2. Nothing counts (points/time/skill) until Day 2. Start-screen 'Skip tutorial' [K]. Saves: `tutorialDone` (old saves = true).
+  - [ ] Ember Caverns region, new creature, dragon boss. Phase 5: Tauri installer, signing, deploy. Phase 6: final audio/art.
 
 ## Research
 - `docs/research/research-pack-1.md` (Gemini, unverified draft). Checks still owed before relying on:

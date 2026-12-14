@@ -10,22 +10,181 @@ export class Hud {
   private prompt: HTMLDivElement;
   private label: HTMLDivElement;
   private stats: HTMLDivElement;
+  private day: HTMLDivElement;
+  private vitals: HTMLDivElement;
+  private toasts: HTMLDivElement;
+  private kbd: HTMLDivElement;
+  private noteCounts = new Map<string, number>();
+  private flashTimer = 0;
   private keys: HTMLDivElement;
   private panel: HTMLDivElement;
+  private coach: HTMLDivElement;
+  private notes: HTMLDivElement;
+  private notesKey = '';
+  private quest: HTMLDivElement;
+  private speech: HTMLDivElement;
+  private speechTimer = 0;
 
   constructor(root: HTMLElement) {
     root.innerHTML = `
-      <div class="stats"></div>
+      <div class="stats" hidden></div>
+      <div class="daypill"></div>
+      <div class="vitals"></div>
+      <div class="toasts"></div>
+      <div class="kbd" hidden></div>
+      <div class="wpm"></div>
+      <div class="hppoint" hidden>⬅️</div>
       <div class="temp">PROTOTYPE · placeholder colors · no audio yet</div>
       <div class="label"></div>
       <div class="prompt"></div>
       <div class="keys"></div>
-      <div class="panel" hidden></div>`;
+      <div class="panel" hidden></div>
+      <div class="lettercoach" hidden></div>
+      <div class="notes"></div>
+      <div class="quest"></div>
+      <div class="speech" hidden></div>`;
     this.stats = root.querySelector('.stats')!;
+    this.day = root.querySelector('.daypill')!;
+    this.vitals = root.querySelector('.vitals')!;
+    this.toasts = root.querySelector('.toasts')!;
+    this.kbd = root.querySelector('.kbd')!;
     this.label = root.querySelector('.label')!;
     this.prompt = root.querySelector('.prompt')!;
     this.keys = root.querySelector('.keys')!;
     this.panel = root.querySelector('.panel')!;
+    this.coach = root.querySelector('.lettercoach')!;
+    this.notes = root.querySelector('.notes')!;
+    this.quest = root.querySelector('.quest')!;
+    this.speech = root.querySelector('.speech')!;
+  }
+
+  /** Sticky-note reminders (re-rendered only when the set changes, so they don't re-animate). */
+  private noteEls = new Map<string, HTMLDivElement>();
+  setNotes(list: { id: string; text: string; n: number }[]): void {
+    const key = list.map((x) => x.text).join('|');
+    if (key === this.notesKey) return;
+    this.notesKey = key;
+    let bumped = false;
+    const keep = new Set(list.map((x) => x.id));
+    for (const [id, el] of this.noteEls) if (!keep.has(id)) { el.remove(); this.noteEls.delete(id); this.noteCounts.delete(id); }
+    list.forEach((x, i) => {
+      let el = this.noteEls.get(x.id);
+      const prev = this.noteCounts.get(x.id);
+      const isNew = !el;
+      if (!el) { el = document.createElement('div'); el.className = 'note'; this.noteEls.set(x.id, el); }
+      if (el.textContent !== x.text) el.textContent = x.text; // update in place
+      if (this.notes.children[i] !== el) this.notes.insertBefore(el, this.notes.children[i] ?? null);
+      if (isNew || (prev !== undefined && x.n > prev)) {
+        bumped = true;
+        el.classList.remove('bump'); void el.offsetWidth; el.classList.add('bump');
+        if (!isNew) { el.classList.remove('again'); void el.offsetWidth; el.classList.add('again'); }
+      }
+      this.noteCounts.set(x.id, x.n);
+    });
+    if (bumped && list.length) {
+      this.notes.classList.remove('flash'); void this.notes.offsetWidth; this.notes.classList.add('flash');
+      clearTimeout(this.flashTimer);
+      this.flashTimer = window.setTimeout(() => this.notes.classList.remove('flash'), 2600);
+    }
+    if (!list.length) this.notes.classList.remove('flash');
+  }
+
+  setWpm(wpm: number): void {
+    const html = `${Math.round(wpm)}<small>WORDS / MIN</small>`;
+    const el = this.day.parentElement!.querySelector('.wpm')!;
+    if (el.innerHTML !== html) el.innerHTML = html;
+  }
+
+  /** Big arrow pointing at the health bar (tutorial). */
+  pointHp(on: boolean): void { (this.day.parentElement!.querySelector('.hppoint') as HTMLElement).hidden = !on; }
+
+  /** Day / time pill at the top. */
+  setDay(html: string): void { if (this.day.innerHTML !== html) this.day.innerHTML = html; }
+
+  /** Bottom-left: inventory squares (stacked), tools, HP bar, momentum. */
+  setVitals(v: { hp: number; max: number; momentum: number; items: { icon: string; name: string; n: number; low?: boolean }[]; tools: { icon: string; name: string }[] }): void {
+    const html = `
+      <div class="inv">${v.items.map((it) => `<div class="slot ${it.low ? 'low' : ''}" title="${it.name}"><span>${it.icon}</span><b>${it.n}</b></div>`).join('')}</div>
+      <div class="tools">${v.tools.map((t) => `<span class="tool" title="${t.name}">${t.icon}</span>`).join('')}</div>
+      <div class="hp"><span>❤️</span><div class="hpbar big"><i style="width:${(v.hp / v.max) * 100}%"></i></div><b>${Math.ceil(v.hp)}</b></div>
+      <div class="mom" title="Momentum: type words with no mistakes">${'◆'.repeat(v.momentum)}${'◇'.repeat(5 - v.momentum)}</div>`;
+    if (this.vitals.innerHTML !== html) this.vitals.innerHTML = html;
+  }
+
+  /** Short message that stays a few seconds, stacked so they never overlap. */
+  toast(text: string, ms = 4000, big = false): void {
+    const el = document.createElement('div');
+    el.className = `toast ${big ? 'big' : ''}`;
+    el.textContent = text;
+    this.toasts.appendChild(el);
+    setTimeout(() => el.classList.add('out'), ms - 400);
+    setTimeout(() => el.remove(), ms);
+  }
+
+  /** On-screen keyboard with the needed key (and Shift) highlighted. Pass '' to hide. */
+  showKey(ch: string): void {
+    if (!ch) { this.kbd.hidden = true; return; }
+    const rows = ['1234567890-=', 'qwertyuiop[]', "asdfghjkl;'", 'zxcvbnm,./'];
+    const SHIFTED: Record<string, string> = { '!': '1', '@': '2', '#': '3', $: '4', '%': '5', '^': '6', '&': '7', '*': '8', '(': '9', ')': '0', _: '-', '+': '=',
+      '{': '[', '}': ']', ':': ';', '"': "'", '<': ',', '>': '.', '?': '/' };
+    const base = SHIFTED[ch] ?? ch.toLowerCase();
+    const shift = !!SHIFTED[ch] || ch !== ch.toLowerCase();
+    const safe = (x: string) => x.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+    const key = (k: string, extra = '') => `<span class="k ${k === base ? 'on' : ''} ${extra}">${safe(k.toUpperCase())}</span>`;
+    this.kbd.innerHTML = rows.map((r, i) => `<div class="kr r${i}">${i === 3 ? `<span class="k wide ${shift ? 'on' : ''}">SHIFT</span>` : ''}${[...r].map((k) => key(k)).join('')}${i === 3 ? `<span class="k wide ${shift ? 'on' : ''}">SHIFT</span>` : ''}</div>`).join('')
+      + `<div class="kr"><span class="k space ${base === ' ' ? 'on' : ''}">SPACE</span></div>`
+      + `<div class="kcap">Find the glowing key${shift ? ' (hold SHIFT too)' : ''}</div>`;
+    this.kbd.hidden = false;
+  }
+
+  setQuest(html: string): void { if (this.quest.innerHTML !== html) this.quest.innerHTML = html; }
+
+  /** Dialogue that waits for any key (or click). The key is swallowed, not typed. */
+  dialog(who: string, text: string, color: string): Promise<void> {
+    const safe = (x: string) => x.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+    clearTimeout(this.speechTimer);
+    this.speech.classList.remove('task');
+    this.speech.classList.add('confirm');
+    this.speech.innerHTML = `<b style="color:${color}">${safe(who)}</b> ${safe(text)}<button class="anykey">Press <span class="kc">ENTER</span> ▸</button>`;
+    this.speech.hidden = false;
+    return new Promise((resolve) => {
+      const armedAt = performance.now();
+      const finish = () => {
+        window.removeEventListener('keydown', onKey, true);
+        this.speech.hidden = true;
+        resolve();
+      };
+      // Only Enter/Tab continue (typing letters can't skip a line by accident). Other keys are swallowed.
+      const onKey = (e: KeyboardEvent) => {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        if (performance.now() - armedAt < 400 || e.repeat) return;
+        if (e.key === 'Enter' || e.key === 'Tab') finish();
+      };
+      window.addEventListener('keydown', onKey, true);
+      this.speech.querySelector('.anykey')!.addEventListener('click', finish, { once: true });
+    });
+  }
+
+  /** A job the player must do: stays up until cleared. */
+  task(who: string, text: string, color: string): void {
+    const safe = (x: string) => x.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+    clearTimeout(this.speechTimer);
+    this.speech.classList.add('task');
+    this.speech.classList.remove('confirm');
+    this.speech.innerHTML = `<b style="color:${color}">${safe(who)}</b> ${safe(text)}`;
+    this.speech.hidden = false;
+  }
+
+  clearTask(): void { if (this.speech.classList.contains('task')) this.speech.hidden = true; }
+
+  /** Character dialogue line, shown for a few seconds. */
+  say(who: string, text: string, color: string): void {
+    const safe = (x: string) => x.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;'); // keep normal spaces so text wraps
+    this.speech.innerHTML = `<b style="color:${color}">${safe(who)}</b> ${safe(text)}`;
+    this.speech.hidden = false;
+    clearTimeout(this.speechTimer);
+    this.speechTimer = window.setTimeout(() => { this.speech.hidden = true; }, 3500 + text.length * 45);
   }
 
   /** Raw HTML panel (callers escape user-facing text). Pass null to hide. */
@@ -34,8 +193,19 @@ export class Hud {
     if (html !== null) this.panel.innerHTML = html;
   }
 
-  showSession(s: TypingSession, label: string, showHomeRow: boolean): void {
-    this.label.textContent = label;
+  showSession(s: TypingSession, label: string, showHomeRow: boolean, waiting = false, coach = false, action = ''): void {
+    const safe = (x: string) => x.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+    const html = `${action ? `<span class="chip">${safe(action)}</span>` : ''}${safe(label)}`;
+    if (this.label.innerHTML !== html) this.label.innerHTML = html;
+    this.label.hidden = !label && !action;
+    this.prompt.hidden = !s.target;
+    this.coach.hidden = !coach || !s.expected;
+    if (coach && s.expected) {
+      const k = s.expected === ' ' ? 'SPACE' : s.expected.toUpperCase();
+      const cap = s.expected !== s.expected.toLowerCase() ? '<div class="kcap">Hold Shift for a capital</div>' : '';
+      this.coach.innerHTML = `<span class="keycap">${esc(k)}</span><div class="kcap">Type this!</div>${cap}`;
+    }
+    this.prompt.classList.toggle('wait', waiting);
     const done = s.target.slice(0, s.pos);
     const cur = s.target.slice(s.pos, s.pos + 1);
     const rest = s.target.slice(s.pos + 1);

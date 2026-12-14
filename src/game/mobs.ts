@@ -1,7 +1,8 @@
 // Night creatures (original): Gloomling (small, fast) and Bramblback (big, tough).
 // Each carries a word; typing its first letter locks on, finishing the word hits it.
 import * as THREE from 'three';
-import type { VoxelWorld } from '../world/voxel';
+import { Block, isBuilt, type VoxelWorld } from '../world/voxel';
+import { WALL_HP } from './build';
 import { TypingSession } from '../typing/engine';
 
 export type MobKind = 'gloomling' | 'bramblback';
@@ -24,6 +25,10 @@ export interface Mob {
   attackCd: number;
   flash: number;
   dying: number; // >0 while playing death shrink
+  noTarget?: boolean; // tutorial: can't be typed at
+  frozen?: boolean;   // tutorial: stands still
+  ghost?: boolean;    // tutorial: walks through walls
+  stuckT?: number; bestD?: number; clawing?: boolean;
 }
 
 function box(w: number, h: number, d: number, color: number, basic = false): THREE.Mesh {
@@ -67,6 +72,9 @@ export class MobManager {
   readonly mobs: Mob[] = [];
   locked: Mob | null = null;
   autoTarget = false;
+  /** Called after a creature breaks a wall section (world changed → rebuild mesh). */
+  onWallBreak: (x: number, z: number) => void = () => {};
+  private wallHp = new Map<number, number>();
   private v = new THREE.Vector3();
 
   constructor(
@@ -85,10 +93,10 @@ export class MobManager {
     return w;
   }
 
-  spawn(kind: MobKind, word: string, speedScale: number): void {
+  spawn(kind: MobKind, word: string, speedScale: number, opts: { r?: number; angle?: number; noTarget?: boolean } = {}): Mob {
     const { group, body } = buildMob(kind);
-    const a = Math.random() * Math.PI * 2;
-    const r = 27;
+    const a = opts.angle ?? Math.random() * Math.PI * 2;
+    const r = opts.r ?? 27;
     const x = THREE.MathUtils.clamp(this.camp.x + Math.cos(a) * r, 1, this.world.sx - 2);
     const z = THREE.MathUtils.clamp(this.camp.z + Math.sin(a) * r, 1, this.world.sz - 2);
     const label = document.createElement('div');
@@ -98,22 +106,34 @@ export class MobManager {
     this.labels.append(label, pointer);
     const mob: Mob = {
       kind, group, body, hp: KINDS[kind].hp, session: new TypingSession(word), label, pointer,
-      x, z, speed: KINDS[kind].speed * speedScale, attackCd: 0, flash: 0, dying: 0,
+      x, z, speed: KINDS[kind].speed * speedScale, attackCd: 0, flash: 0, dying: 0, noTarget: opts.noTarget,
     };
     this.scene.add(group);
     this.mobs.push(mob);
     this.renderLabel(mob);
+    return mob;
   }
+
+  /** Remove a creature instantly (e.g. a camp character defends you). */
+  kill(m: Mob): void {
+    if (m.dying) return;
+    if (this.locked === m) this.locked = null;
+    m.dying = 0.35;
+    m.label.remove();
+    m.pointer.remove();
+  }
+
+  distTo(m: Mob): number { return this.distToCamp(m); }
 
   /** Route a typed character. Returns the mob it went to (or null) and the result. */
   input(ch: string): { mob: Mob | null; result: 'correct' | 'wrong' | 'done' | 'none' } {
     // Nothing typed on the current target yet and the key starts another creature's word: switch to it.
     if (this.locked && this.locked.session.pos === 0 && this.locked.session.target[0] !== ch
-        && this.alive.some((m) => m.session.target[0] === ch)) {
+        && this.alive.some((m) => !m.noTarget && m.session.target[0] === ch)) {
       this.setLock(null);
     }
     if (!this.locked) {
-      const cands = this.alive.filter((m) => m.session.target[0] === ch);
+      const cands = this.alive.filter((m) => !m.noTarget && m.session.target[0] === ch);
       if (!cands.length) return { mob: null, result: this.alive.length ? 'wrong' : 'none' };
       cands.sort((a, b) => this.distToCamp(a) - this.distToCamp(b));
       this.setLock(cands[0]);
@@ -159,7 +179,7 @@ export class MobManager {
   private autoLock(): void {
     if (!this.autoTarget) return;
     if (this.locked && this.locked.session.pos > 0) return;
-    const alive = this.alive;
+    const alive = this.alive.filter((m) => !m.noTarget);
     if (!alive.length) return;
     const near = alive.reduce((a, b) => (this.distToCamp(b) < this.distToCamp(a) ? b : a));
     if (near !== this.locked) this.setLock(near);
@@ -169,6 +189,17 @@ export class MobManager {
   update(dt: number, t: number, camera: THREE.Camera, damageTakenScale: number): number {
     let dmg = 0;
     this.autoLock();
+    // Keep creatures from stacking on one spot (they slide around each other).
+    const live = this.alive;
+    for (let i = 0; i < live.length; i++) for (let j = i + 1; j < live.length; j++) {
+      const a = live[i], b = live[j];
+      const dx = b.x - a.x, dz = b.z - a.z, d = Math.hypot(dx, dz);
+      if (d > 0.001 && d < 1.1 && dt > 0) {
+        const push = ((1.1 - d) / 2) * Math.min(1, dt * 8);
+        a.x -= (dx / d) * push; a.z -= (dz / d) * push;
+        b.x += (dx / d) * push; b.z += (dz / d) * push;
+      }
+    }
     for (const m of [...this.mobs]) {
       if (m.dying > 0) {
         m.dying -= dt;
@@ -177,11 +208,30 @@ export class MobManager {
         continue;
       }
       const d = this.distToCamp(m);
-      if (d > 2.2) {
+      if (d > 2.2 && !m.frozen) {
+        // Unstick: if a creature made no progress for 3 s (and isn't clawing a wall), sidestep.
+        m.stuckT = (m.stuckT ?? 0) + dt;
+        if (m.bestD === undefined || d < m.bestD - 0.2) { m.bestD = d; m.stuckT = 0; }
+        if (m.stuckT > 3 && !m.clawing) {
+          const side = Math.random() < 0.5 ? 1 : -1;
+          m.x += (-(this.camp.z - m.z) / d) * side * 1.2;
+          m.z += ((this.camp.x - m.x) / d) * side * 1.2;
+          m.stuckT = 0; m.bestD = undefined;
+        }
         const step = Math.min(m.speed * dt, d - 2.2);
-        m.x += ((this.camp.x - m.x) / d) * step;
-        m.z += ((this.camp.z - m.z) / d) * step;
-      } else {
+        const nx = m.x + ((this.camp.x - m.x) / d) * step, nz = m.z + ((this.camp.z - m.z) / d) * step;
+        const cx = Math.floor(nx + 0.5), cz = Math.floor(nz + 0.5);
+        const wy = this.world.heightAt(cx, cz) + 1;
+        m.clawing = false;
+        if (!m.ghost && isBuilt(this.world.get(cx, wy, cz))) {
+          m.clawing = true;
+          // Blocked by the camp wall: claw at it until it breaks.
+          m.attackCd -= dt;
+          if (m.attackCd <= 0) { this.hitWall(cx, wy, cz, m.kind === 'bramblback' ? 2 : 1); m.attackCd = 1.5; m.flash = 0.05; }
+        } else {
+          m.x = nx; m.z = nz;
+        }
+      } else if (!m.frozen) {
         m.attackCd -= dt;
         if (m.attackCd <= 0) { dmg += KINDS[m.kind].hit * damageTakenScale; m.attackCd = 1.5; }
       }
@@ -194,6 +244,16 @@ export class MobManager {
       this.placeLabel(m, camera);
     }
     return dmg;
+  }
+
+  private hitWall(x: number, y: number, z: number, power: number): void {
+    const k = x * 4096 + z;
+    const b = this.world.get(x, y, z);
+    const hp = (this.wallHp.get(k) ?? WALL_HP[b] ?? 2) - power;
+    if (hp > 0) { this.wallHp.set(k, hp); return; }
+    this.wallHp.delete(k);
+    for (let i = 0; i < 2; i++) if (isBuilt(this.world.get(x, y + i, z))) this.world.edit(x, y + i, z, Block.Air);
+    this.onWallBreak(x, z);
   }
 
   private distToCamp(m: Mob): number { return Math.hypot(m.x - this.camp.x, m.z - this.camp.z); }

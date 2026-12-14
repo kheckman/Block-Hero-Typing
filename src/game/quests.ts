@@ -1,0 +1,127 @@
+// Starter quest line (original characters). Event-driven counters; quests auto-advance.
+export type QuestEvent = 'wood' | 'stone' | 'craft' | 'build' | 'plant' | 'harvest' | 'kill' | 'night' | 'water' | 'tree' | 'menu' | 'fell';
+export type Giver = 'Wren' | 'Brannoc' | 'Pip';
+
+export interface QuestState { tools: Set<string>; wallBuilt: number; isNight: boolean; nightInS: number; seeds: number; plots: number; thirsty: number; ripe: number }
+
+export interface Quest {
+  id: string;
+  giver: Giver;
+  title: string;
+  intro: string;   // said when the quest starts
+  outro: string;   // said when it's done
+  event?: QuestEvent;
+  detail?: string; // e.g. craft id to match
+  n: number;
+  has?: (s: QuestState) => number; // progress from game state instead of events
+  reward?: Record<string, number>;
+  gift?: Record<string, number>; // handed over when the quest starts
+  status?: (s: QuestState) => string; // custom progress text
+  /** Live instruction that replaces the intro as the situation changes. */
+  remind?: (s: QuestState) => string;
+  /** Quest waits (showing remind) until this is true, then gives its intro + walkthrough. */
+  when?: (s: QuestState) => boolean;
+  /** Menu walkthrough shown when the quest starts: freeze, big TAB key, then guided keys. */
+  guide?: { tab: string; item?: string; say?: string }[];
+}
+
+export const QUESTS: Quest[] = [
+  { id: 'plant', guide: [{ tab: 'Farm', say: '🌱 Farm: grow food!' }, { tab: 'Farm', item: 'plant', say: '🌱 Plant' }], giver: 'Pip', title: 'Plant 3 Sunroot seeds', n: 3, event: 'plant',
+    gift: { seeds: 3 },
+    intro: 'Hi, I am Pip! A creature dropped these Sunroot seeds. Let us plant them!',
+    outro: 'Yay! Little sprouts!' },
+  { id: 'water', remind: (s) => (s.plots === 0 ? 'Plant some Sunroot first (Farm → Plant Sunroot).'
+      : s.thirsty > 0 ? 'Water your thirsty crops (yellow leaves).'
+      : 'All watered! They will get thirsty again as they grow. Keep an eye on the leaves.'), guide: [{ tab: 'Farm', item: 'water', say: '💧 Water' }], giver: 'Pip', title: 'Water your crops 3 times', n: 3, event: 'water',
+    intro: 'Yellow leaves mean thirsty! Water your crops.',
+    outro: 'They love you already.' },
+  { id: 'tree', guide: [{ tab: 'Farm', item: 'tree', say: '🌳 Plant a tree' }], giver: 'Wren', title: 'Replant a tree', n: 1, event: 'tree',
+    intro: 'Trees drop tree seeds. Plant one where a tree used to be!',
+    outro: 'In a few minutes it will be a full tree again.' },
+  { id: 'blade', guide: [{ tab: 'Craft', item: 'craft:sword', say: '🗡️ Flint Blade' }], giver: 'Brannoc', title: 'Craft a Flint Blade', n: 1, has: (s) => (s.tools.has('sword') ? 1 : 0),
+    intro: 'Make a Flint Blade. It hits twice as hard!',
+    outro: 'Now that is a proper blade.' },
+  { id: 'wall', guide: [{ tab: 'Build', say: '🧱 Build: protect camp!' }, { tab: 'Build', item: 'build:timber', say: '🧱 Timber Wall' }], giver: 'Wren', title: 'Build the gate and 8 wall sections', n: 9, has: (s) => s.wallBuilt,
+    intro: 'Build a wall around camp. The gate goes first!',
+    outro: 'Nice wall! Let them claw at that while you type!', reward: { stone: 4 } },
+  { id: 'harvest', when: (s) => s.ripe > 0, remind: (s) => (s.plots === 0 ? (s.seeds > 0 ? 'Plant your Sunroot seeds by the fire first (Farm → Plant Sunroot).' : 'You need Sunroot seeds. Creatures sometimes drop them at night.')
+      : s.ripe > 0 ? 'Your Sunroot is ripe! Harvest it (Farm → Harvest).'
+      : s.thirsty > 0 ? 'Some crops are thirsty (yellow leaves). Water them (Farm → Water crops).'
+      : 'Your Sunroot is growing. Keep it watered until the orange tops show.'), guide: [{ tab: 'Farm', item: 'harvest', say: '🧺 Harvest' }], giver: 'Pip', title: 'Harvest 3 Sunroot', n: 3, event: 'harvest',
+    intro: 'Your Sunroot is ripe! See the orange tops? Let us harvest it!',
+    outro: 'Roast them at the fire (Craft → Roast Sunroot) — they heal you right up!', reward: { seeds: 2 } },
+  { id: 'hunt', giver: 'Wren', title: 'Defeat 15 creatures', n: 15, event: 'kill',
+    intro: 'More monsters are coming! Defeat them all!',
+    outro: 'The meadow creatures fear the sound of your keys now.' },
+  { id: 'nights', giver: 'Wren', title: 'Survive 3 more nights', n: 3, event: 'night',
+    intro: 'Hold the camp for three more nights. Then we talk about the caves to the east...',
+    outro: 'You are ready. Beyond the eastern ridge lie the Ember Caverns — and something old and winged sleeps beneath them. (The next region is coming soon!)' },
+];
+
+export interface QuestSave { idx: number; progress: number }
+
+export class QuestLog {
+  idx: number;
+  progress: number;
+  started = false;
+  onSay: (who: Giver, text: string, kind: 'intro' | 'outro') => void = () => {};
+  onReward: (r: Record<string, number>) => void = () => {};
+  onGift: (r: Record<string, number>) => void = () => {};
+  onBegin: (q: Quest) => void = () => {};
+  /** Quests only start/finish when this is true (e.g. not mid-fight). */
+  ready: () => boolean = () => true;
+
+  constructor(saved?: QuestSave) {
+    this.idx = saved?.idx ?? 0;
+    this.progress = saved?.progress ?? 0;
+    // A loaded quest without a start condition is already under way.
+    this.started = !!saved && !QUESTS[this.idx]?.when;
+  }
+
+  get current(): Quest | null { return QUESTS[this.idx] ?? null; }
+  get done(): boolean { return this.idx >= QUESTS.length; }
+
+  start(): void { const q = this.current; if (q) this.begin(q); }
+
+  private begin(q: Quest): void {
+    this.started = true;
+    this.onSay(q.giver, q.intro, 'intro');
+    if (q.gift) this.onGift(q.gift);
+    this.onBegin(q);
+  }
+
+  emit(e: QuestEvent, n = 1, detail?: string): void {
+    const q = this.current;
+    if (!q || q.event !== e || (q.detail && q.detail !== detail)) return;
+    this.progress += n;
+  }
+
+  /** Check completion (call after events and periodically). */
+  check(s: QuestState): void {
+    const q = this.current;
+    if (!q || !this.ready()) return;
+    if (!this.started) { if (q.when && q.when(s)) this.begin(q); return; } // waiting for its moment
+    const p = q.has ? q.has(s) : this.progress;
+    if (p < q.n) return;
+    this.onSay(q.giver, q.outro, 'outro');
+    if (q.reward) this.onReward(q.reward);
+    this.idx++;
+    this.progress = 0;
+    this.started = false;
+    const next = this.current;
+    // Next quest begins shortly (or later, if it has a start condition — check() handles that).
+    if (next && !next.when) {
+      const tryBegin = () => { if (this.current !== next || this.started) return; if (this.ready()) this.begin(next); else setTimeout(tryBegin, 1000); };
+      setTimeout(tryBegin, 5000);
+    }
+  }
+
+  shown(s: QuestState): string {
+    const q = this.current;
+    if (!q) return '📜 All quests done — new adventures coming soon!';
+    const p = Math.min(q.n, q.has ? q.has(s) : this.progress);
+    return `📜 ${q.title} <b>${q.status ? q.status(s) : `${p}/${q.n}`}</b> <small>· ${q.giver}</small>`;
+  }
+
+  toJSON(): QuestSave { return { idx: this.idx, progress: this.progress }; }
+}

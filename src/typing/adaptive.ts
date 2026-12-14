@@ -22,6 +22,9 @@ export class SkillModel {
   tier: TierId;
   samples = 0;
   failStreak = 0;
+  samplesAtTier = 0;
+  /** Set when the tier changes; the game reads and clears it to tell the player. */
+  changed: 'up' | 'down' | null = null;
   /** Highest tier allowed. 3 in Letters & Punctuation Only mode (no numbers/symbols). */
   maxTier: TierId = 5;
   readonly keyMiss = new Map<string, number>(); // decayed miss counts
@@ -73,15 +76,21 @@ export class SkillModel {
   }
 
   private adjustTier(): void {
-    if (this.samples < 8) return; // need enough evidence
+    this.samplesAtTier++;
+    // Stages: at least 15 tasks at a level before moving up, one level at a time.
+    if (this.samples < 8 || this.samplesAtTier < 15) return;
     const target = TIERS[this.tier].targetWpm;
     if (this.accuracy >= 0.95 && this.wpm >= target && this.tier < this.maxTier) {
       this.tier = (this.tier + 1) as TierId;
       this.samples = 4; // keep some history, require fresh evidence
+      this.samplesAtTier = 0;
+      this.changed = 'up';
     } else if ((this.accuracy < 0.8 || this.assist) && this.tier > 0) {
       this.tier = (this.tier - 1) as TierId;
       this.samples = 4;
       this.failStreak = 0;
+      this.samplesAtTier = 0;
+      this.changed = 'down';
     }
   }
 }

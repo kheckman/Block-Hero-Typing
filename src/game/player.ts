@@ -24,19 +24,21 @@ export class Player {
   private tool: THREE.Mesh;
   private pos = new THREE.Vector2();
   private goal = new THREE.Vector2();
+  private path: THREE.Vector2[] = [];
   private face = new THREE.Vector2();
   private walkPhase = 0;
   private swingT = 1; // 0..1 progress of current swing
   private swingPower = 1;
 
-  constructor(scene: THREE.Scene, private world: VoxelWorld, x: number, z: number) {
-    const skin = 0xe0b48a;
-    this.legL = limb(0.26, 0.72, 0.28, 0x2f3e64); this.legL.position.set(-0.14, 0.72, 0);
-    this.legR = limb(0.26, 0.72, 0.28, 0x2f3e64); this.legR.position.set(0.14, 0.72, 0);
-    const body = part(0.58, 0.72, 0.32, 0x2f8f83); body.position.y = 1.08;
+  constructor(scene: THREE.Scene, private world: VoxelWorld, x: number, z: number,
+    look: { shirt?: number; pants?: number; hair?: number; skin?: number } = {}) {
+    const skin = look.skin ?? 0xe0b48a, shirt = look.shirt ?? 0x2f8f83, pants = look.pants ?? 0x2f3e64;
+    this.legL = limb(0.26, 0.72, 0.28, pants); this.legL.position.set(-0.14, 0.72, 0);
+    this.legR = limb(0.26, 0.72, 0.28, pants); this.legR.position.set(0.14, 0.72, 0);
+    const body = part(0.58, 0.72, 0.32, shirt); body.position.y = 1.08;
     const belt = part(0.6, 0.08, 0.34, 0x5a3c22); belt.position.y = 0.76;
-    this.armL = limb(0.2, 0.7, 0.22, 0x2f8f83); this.armL.position.set(-0.4, 1.42, 0);
-    this.armR = limb(0.2, 0.7, 0.22, 0x2f8f83); this.armR.position.set(0.4, 1.42, 0);
+    this.armL = limb(0.2, 0.7, 0.22, shirt); this.armL.position.set(-0.4, 1.42, 0);
+    this.armR = limb(0.2, 0.7, 0.22, shirt); this.armR.position.set(0.4, 1.42, 0);
     const handL = part(0.2, 0.16, 0.22, skin); handL.position.y = -0.74; this.armL.add(handL);
     const handR = part(0.2, 0.16, 0.22, skin); handR.position.y = -0.74; this.armR.add(handR);
     this.tool = part(0.1, 0.1, 0.6, 0x8b9095);
@@ -44,7 +46,7 @@ export class Player {
     this.tool.visible = false;
     this.armR.add(this.tool);
     const head = part(0.46, 0.46, 0.46, skin); head.position.y = 1.68;
-    const hair = part(0.5, 0.14, 0.5, 0x5b3a1e); hair.position.y = 1.94;
+    const hair = part(0.5, 0.14, 0.5, look.hair ?? 0x5b3a1e); hair.position.y = 1.94;
     const eyeL = part(0.07, 0.07, 0.02, 0x1d2433); eyeL.position.set(-0.1, 1.72, 0.235);
     const eyeR = eyeL.clone(); eyeR.position.x = 0.1;
     this.root.add(this.legL, this.legR, body, belt, this.armL, this.armR, head, hair, eyeL, eyeR);
@@ -52,11 +54,29 @@ export class Player {
     this.pos.set(x, z); this.goal.set(x, z); this.face.set(x, z + 1);
   }
 
-  /** Walk to (x, z) and then face (fx, fz). */
-  moveTo(x: number, z: number, fx: number, fz: number): void {
-    this.goal.set(x, z);
+  /** Current grid cell under the character. */
+  get cell(): { x: number; z: number } { return { x: Math.floor(this.pos.x), z: Math.floor(this.pos.y) }; }
+
+  /** Follow grid cells (centers), then face (fx, fz). */
+  followPath(cells: { x: number; z: number }[], fx: number, fz: number): void {
+    this.path = cells.map((c) => new THREE.Vector2(c.x + 0.5, c.z + 0.5));
+    const last = this.path[this.path.length - 1];
+    this.goal.copy(last ?? this.pos);
     this.face.set(fx, fz);
   }
+
+  /** True once the character has reached the end of its path. */
+  /** Distance left on the current walk and its overall heading (same convention as root.rotation.y). */
+  get travel(): { remaining: number; heading: number } {
+    let rem = 0, px = this.pos.x, pz = this.pos.y;
+    for (const p of this.path) { rem += Math.hypot(p.x - px, p.y - pz); px = p.x; pz = p.y; }
+    return { remaining: rem, heading: Math.atan2(this.goal.x - this.pos.x, this.goal.y - this.pos.y) };
+  }
+
+  get arrived(): boolean { return this.path.length === 0 && this.goal.distanceTo(this.pos) < 0.1; }
+
+  /** Turn to face a point without moving. */
+  faceTo(fx: number, fz: number): void { this.face.set(fx, fz); }
 
   setTool(kind: 'none' | 'pick' | 'blade'): void {
     this.tool.visible = kind !== 'none';
@@ -66,16 +86,18 @@ export class Player {
   swing(power = 1): void { this.swingT = 0; this.swingPower = power; }
 
   update(dt: number): void {
-    const d = this.goal.clone().sub(this.pos);
+    const next = this.path[0] ?? this.goal;
+    const d = next.clone().sub(this.pos);
     const dist = d.length();
     const moving = dist > 0.05;
     if (moving) {
       this.pos.add(d.multiplyScalar(Math.min(1, (4 * dt) / dist)));
       this.walkPhase += dt * 10;
     } else {
+      if (this.path.length) this.path.shift();
       this.walkPhase *= 0.8;
     }
-    const look = moving ? this.goal : this.face;
+    const look = moving ? next : this.face;
     const yaw = Math.atan2(look.x - this.pos.x, look.y - this.pos.y);
     let dy = yaw - this.root.rotation.y;
     dy = Math.atan2(Math.sin(dy), Math.cos(dy));

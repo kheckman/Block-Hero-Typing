@@ -2,8 +2,8 @@
 // 16×16 pixel tiles in a 4×2 atlas, sampled with nearest filtering for a crisp voxel look.
 import * as THREE from 'three';
 
-export const enum Tile { GrassTop, GrassSide, Dirt, Stone, LogSide, LogTop, Leaves, Sand }
-const COLS = 4, ROWS = 2, PX = 16;
+export const enum Tile { GrassTop, GrassSide, Dirt, Stone, LogSide, LogTop, Leaves, Sand, Plank, Brick, Door, Farmland, BenchTop, BenchSide }
+const COLS = 4, ROWS = 4, PX = 16;
 
 function rng(seed: number) {
   let s = seed >>> 0;
@@ -39,13 +39,39 @@ const PAINTERS: Record<Tile, Painter> = {
   },
   [Tile.Leaves]: (_x, _y, r) => (r() < 0.12 ? '#2f5c29' : pick(['#3f7f37', '#468a3c', '#4f9443', '#3a7533'], r)),
   [Tile.Sand]: (_x, _y, r) => (r() < 0.05 ? '#c4b071' : pick(['#dccb8e', '#e2d296', '#d6c487'], r)),
+  [Tile.Plank]: (x, y, r) => {
+    if (y % 4 === 3) return '#5e4127';
+    if ((x + (Math.floor(y / 4) % 2) * 7) % 16 === 0) return '#6b4a2b';
+    return pick(['#a77d4c', '#b0864f', '#9c7445'], r);
+  },
+  [Tile.Brick]: (x, y, r) => {
+    const row = Math.floor(y / 4), off = row % 2 ? 4 : 0;
+    if (y % 4 === 0 || (x + off) % 8 === 0) return '#5d6166';
+    return pick(['#9aa0a5', '#a3a9ae', '#91979c'], r);
+  },
+  [Tile.BenchTop]: (x, y, r) => {
+    if (x === 0 || y === 0 || x === 15 || y === 15 || x === 5 || x === 10 || y === 5 || y === 10) return '#4e341f';
+    return pick(['#b08a58', '#a8824f'], r);
+  },
+  [Tile.BenchSide]: (x, y, r) => {
+    if (y < 3) return pick(['#b08a58', '#a8824f'], r);
+    if ((x === 3 || x === 12) && y > 6) return '#4e341f'; // legs
+    if (y >= 6 && y <= 8 && x > 4 && x < 11) return '#8b9095'; // hanging saw
+    return y < 6 ? '#6b4a2b' : '#2a1d12';
+  },
+  [Tile.Farmland]: (x, _y, r) => (x % 4 === 0 ? '#3e2a1a' : pick(['#5a3d26', '#634329', '#523822'], r)),
+  [Tile.Door]: (x, y, r) => {
+    if (x < 2 || x > 13 || y < 2 || y > 13) return '#4a321d';
+    if (x === 11 && (y === 7 || y === 8)) return '#d8c27a';
+    return x % 4 === 1 ? '#7a5534' : pick(['#8f653d', '#966b41'], r);
+  },
 };
 
 export function createAtlas(): THREE.CanvasTexture {
   const c = document.createElement('canvas');
   c.width = COLS * PX; c.height = ROWS * PX;
   const g = c.getContext('2d')!;
-  for (let t = 0; t < COLS * ROWS; t++) {
+  for (let t = 0; t <= Tile.BenchSide; t++) {
     const r = rng(1000 + t * 77);
     const ox = (t % COLS) * PX, oy = Math.floor(t / COLS) * PX;
     for (let y = 0; y < PX; y++) for (let x = 0; x < PX; x++) {

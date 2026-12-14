@@ -3,7 +3,10 @@
 
 import * as THREE from 'three';
 
-export const enum Block { Air = 0, Grass, Dirt, Stone, Log, Leaves, Sand }
+export const enum Block { Air = 0, Grass, Dirt, Stone, Log, Leaves, Sand, Plank, Brick, Door, Farmland, Bench }
+
+/** Player-built wall blocks: not ground, block creatures. Door lets the player through. */
+export const isBuilt = (b: Block) => b === Block.Plank || b === Block.Brick || b === Block.Door;
 
 import { Tile, tileUV } from './textures';
 
@@ -15,6 +18,11 @@ const TILES: Record<number, { top: Tile; side: Tile; bottom: Tile }> = {
   [Block.Log]: { top: Tile.LogTop, side: Tile.LogSide, bottom: Tile.LogTop },
   [Block.Leaves]: { top: Tile.Leaves, side: Tile.Leaves, bottom: Tile.Leaves },
   [Block.Sand]: { top: Tile.Sand, side: Tile.Sand, bottom: Tile.Sand },
+  [Block.Plank]: { top: Tile.Plank, side: Tile.Plank, bottom: Tile.Plank },
+  [Block.Brick]: { top: Tile.Brick, side: Tile.Brick, bottom: Tile.Brick },
+  [Block.Door]: { top: Tile.Plank, side: Tile.Door, bottom: Tile.Plank },
+  [Block.Farmland]: { top: Tile.Farmland, side: Tile.Dirt, bottom: Tile.Dirt },
+  [Block.Bench]: { top: Tile.BenchTop, side: Tile.BenchSide, bottom: Tile.Plank },
 };
 
 // [normal, 4 corners (CCW from outside)]
@@ -43,6 +51,11 @@ function valueNoise(x: number, z: number, seed: number): number {
   const u = s(fx), v = s(fz);
   return a + (b - a) * u + (c - a) * v + (a - b - c + d) * u * v;
 }
+
+/** No trees or rocks this close to the map center (camp, farm and wall live here). */
+export const CLEARING_R = 8;
+/** Camp ground is perfectly flat within this Chebyshev radius (wall ring is 4). */
+export const FLAT_R = 5;
 
 export interface Tree { x: number; z: number; base: number; height: number }
 
@@ -81,7 +94,7 @@ export class VoxelWorld {
   heightAt(x: number, z: number): number {
     for (let y = this.sy - 1; y >= 0; y--) {
       const b = this.get(x, y, z);
-      if (b !== Block.Air && b !== Block.Leaves && b !== Block.Log) return y;
+      if (b !== Block.Air && b !== Block.Leaves && b !== Block.Log && b !== Block.Bench && !isBuilt(b)) return y;
     }
     return 0;
   }
@@ -91,10 +104,16 @@ export class VoxelWorld {
     this.trees.length = 0;
     this.rocks.length = 0;
     this.edits.clear();
+    const cx = Math.floor(this.sx / 2), cz = Math.floor(this.sz / 2);
+    const rawH = (x: number, z: number) => Math.floor(6 + (valueNoise(x / 16, z / 16, seed) * 0.7 + valueNoise(x / 6, z / 6, seed + 7) * 0.3) * 8);
+    const campH = Math.max(9, rawH(cx, cz)); // above the beach line
     for (let x = 0; x < this.sx; x++) {
       for (let z = 0; z < this.sz; z++) {
-        const n = valueNoise(x / 16, z / 16, seed) * 0.7 + valueNoise(x / 6, z / 6, seed + 7) * 0.3;
-        const h = Math.floor(6 + n * 8);
+        // Camp clearing: flat out to one block past the wall (Chebyshev 5), then at most 1 block per ring.
+        const d = Math.max(Math.abs(x - cx), Math.abs(z - cz));
+        let h = rawH(x, z);
+        if (d <= FLAT_R) h = campH;
+        else if (d <= FLAT_R + 4) h = Math.max(campH - (d - FLAT_R), Math.min(campH + (d - FLAT_R), h));
         for (let y = 0; y <= h; y++) {
           let b = Block.Stone;
           if (y === h) b = h <= 7 ? Block.Sand : Block.Grass;
@@ -106,6 +125,7 @@ export class VoxelWorld {
     for (let x = 3; x < this.sx - 3; x++) {
       for (let z = 3; z < this.sz - 3; z++) {
         if (hash3(x, 1, z, seed) > 0.018) continue;
+        if (Math.hypot(x - this.sx / 2, z - this.sz / 2) < CLEARING_R) continue; // open camp clearing
         const base = this.heightAt(x, z);
         if (this.get(x, base, z) !== Block.Grass) continue;
         if (this.trees.some((t) => Math.abs(t.x - x) < 4 && Math.abs(t.z - z) < 4)) continue;
@@ -120,6 +140,7 @@ export class VoxelWorld {
   private placeRocks(seed: number): void {
     for (let x = 2; x < this.sx - 2; x++) for (let z = 2; z < this.sz - 2; z++) {
       if (hash3(x, 5, z, seed) > 0.012) continue;
+      if (Math.hypot(x - this.sx / 2, z - this.sz / 2) < CLEARING_R) continue;
       const base = this.heightAt(x, z);
       if (this.get(x, base, z) !== Block.Grass || this.get(x, base + 1, z) !== Block.Air) continue;
       if ([...this.trees, ...this.rocks].some((t) => Math.abs(t.x - x) < 3 && Math.abs(t.z - z) < 3)) continue;
@@ -128,6 +149,9 @@ export class VoxelWorld {
       this.rocks.push({ x, z, base: base + 1, height });
     }
   }
+
+  /** Regrow a felled tree in its original spot (trunk + canopy). */
+  regrow(t: Tree): void { this.plantTree(t.x, t.base, t.z, t.height); }
 
   private plantTree(x: number, y: number, z: number, h: number): void {
     const top = y + h - 1;
