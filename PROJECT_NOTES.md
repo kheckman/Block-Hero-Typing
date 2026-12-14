@@ -36,6 +36,7 @@ Short, living record of decisions, status and next steps. Update every session.
 - [ ] Phase 4: content + dragon boss.
   - [x] Pathfinding (A*), follow camera + tightness slider, see-through cutout, action menu (Tab, guided mode), walk-then-type, arrow-key retargeting, workbench, Sunroot farming + tree replanting, camp wall + creature wall-breaking, night scaling by difficulty, night crafting/building, camp NPCs (Wren/Brannoc/Pip), quests.
   - [x] Scripted Day-1 tutorial (`runTutorial` in main.ts): type-to-act tree, camera lesson, guided menus, crafting, mining + arrow retarget, no-fail Night 1 (NPC save demo), clock starts Day 2. Nothing counts (points/time/skill) until Day 2. Start-screen 'Skip tutorial' [K]. Saves: `tutorialDone` (old saves = true).
+  - [x] Pass 2: New Game/Continue; 'Choose your experience' wizard + one-page settings. Typing modes: `learn` (LEARN_STAGES: tutorial tier → meadow tier, locked; each future area adds a step) or `adaptive` (start tier or placement). `difficulty` is now night-creature difficulty (Gentle/Normal/Hard/Fierce; ids unchanged for leaderboards), ramping per night via `nightPlan()` (count, group size, phrase length, creature HP).
   - [ ] Ember Caverns region, new creature, dragon boss. Phase 5: Tauri installer, signing, deploy. Phase 6: final audio/art.
 
 ## Research

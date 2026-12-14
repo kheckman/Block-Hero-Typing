@@ -93,7 +93,7 @@ export class MobManager {
     return w;
   }
 
-  spawn(kind: MobKind, word: string, speedScale: number, opts: { r?: number; angle?: number; noTarget?: boolean } = {}): Mob {
+  spawn(kind: MobKind, word: string, speedScale: number, opts: { r?: number; angle?: number; noTarget?: boolean; hp?: number } = {}): Mob {
     const { group, body } = buildMob(kind);
     const a = opts.angle ?? Math.random() * Math.PI * 2;
     const r = opts.r ?? 27;
@@ -105,7 +105,7 @@ export class MobManager {
     pointer.className = 'mobpointer';
     this.labels.append(label, pointer);
     const mob: Mob = {
-      kind, group, body, hp: KINDS[kind].hp, session: new TypingSession(word), label, pointer,
+      kind, group, body, hp: opts.hp ?? KINDS[kind].hp, session: new TypingSession(word), label, pointer,
       x, z, speed: KINDS[kind].speed * speedScale, attackCd: 0, flash: 0, dying: 0, noTarget: opts.noTarget,
     };
     this.scene.add(group);

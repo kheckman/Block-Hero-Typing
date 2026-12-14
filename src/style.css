@@ -200,3 +200,45 @@ html, body { margin:0; height:100%; overflow:hidden; background:#9cc7e8; font-fa
 .speech.confirm { top:34%; width:min(760px, 88vw); font-size:23px; line-height:1.45; padding:22px 28px; z-index:9; box-shadow:0 10px 40px rgba(0,0,0,.6); }
 .speech.confirm .anykey { font-size:18px; }
 .edgearrow { position:absolute; left:0; top:0; font-size:64px; color:#ff8a5b; text-shadow:0 0 10px rgba(0,0,0,.9); animation: kbounce .7s ease-in-out infinite; z-index:4; }
+
+/* Setting 'promptMiddle': word slightly below the middle of the screen. */
+body.prompt-mid .prompt { bottom:auto; top:60%; font-size:40px; }
+body.prompt-mid .lettercoach { bottom:auto; top:calc(60% - 190px); }
+body.prompt-mid .kbd { bottom:auto; top:calc(60% + 80px); }
+body.prompt-mid .starpop { bottom:auto; top:calc(60% - 100px); }
+
+/* ---- Start screen + setup wizard ---- */
+.menu { overflow:auto; padding:24px 0; }
+.bigbtns { display:flex; gap:16px; flex-wrap:wrap; justify-content:center; }
+.menu button.huge { font-size:24px; padding:18px 30px; min-width:240px; }
+.wiz { width:min(900px, 94vw); display:flex; flex-direction:column; gap:14px; align-items:center; pointer-events:auto; }
+.wiz h2 { margin:0; font-size:30px; text-align:center; }
+.wiztop { width:100%; display:flex; justify-content:space-between; align-items:center; }
+.menu .wiztop button { min-width:0; }
+.dots { display:flex; gap:6px; } .dots i { width:10px; height:10px; border-radius:50%; background:rgba(255,255,255,.25); } .dots i.on { background:#ffd84a; } .dots i.done { background:#5c9e3f; }
+.cards { display:flex; gap:14px; flex-wrap:wrap; justify-content:center; }
+.cards.list { display:grid; grid-template-columns:repeat(auto-fit, minmax(240px, 1fr)); width:100%; }
+.menu button.card { width:250px; min-height:150px; padding:16px; text-align:center; gap:6px; border:3px solid transparent; background:rgba(27,33,45,.92); }
+.cards.list .card { width:auto; min-height:0; }
+.menu button.card.on { border-color:#ffd84a; }
+.menu button.card:hover { border-color:#5c9e3f; }
+.card .ci { font-size:38px; } .card b { font-size:18px; } .card small { font-size:13px; opacity:.85; line-height:1.35; }
+.mini { margin-top:8px; width:200px; height:70px; border-radius:10px; background:#5f9e4b; position:relative; display:flex; align-items:center; justify-content:center; gap:16px; font-size:26px; overflow:hidden; }
+.mini i { font-size:11px; font-style:normal; }
+.mini .mob { display:flex; flex-direction:column; align-items:center; }
+.mini .mob i { background:#1b212d; padding:0 4px; border-radius:4px; border:2px solid transparent; }
+.mini .mob.gold i { border-color:#ffd84a; }
+.mini .edge { position:absolute; right:4px; color:#ff8a5b; }
+.mini .drag { font-size:14px; background:#1b212d; padding:2px 6px; border-radius:6px; }
+.tightdemo .mini { width:240px; height:140px; }
+.orbit { position:absolute; left:50%; top:50%; transform:translate(-50%,-50%); }
+.mcam.spin { position:absolute; left:50%; top:50%; animation: camorbit var(--spd, 5s) linear infinite; }
+@keyframes camorbit { from { transform:rotate(0deg) translateX(50px) rotate(0deg); } to { transform:rotate(360deg) translateX(50px) rotate(-360deg); } }
+.slider { display:flex; gap:10px; align-items:center; font-size:16px; pointer-events:auto; } .slider input { width:240px; accent-color:#5c9e3f; }
+.screen { margin-top:8px; width:200px; height:112px; border-radius:8px; background:linear-gradient(#9cc7e8 40%, #5f9e4b 40%); position:relative; }
+.screen .w { position:absolute; left:50%; transform:translate(-50%,-50%); background:#1b212d; padding:2px 10px; border-radius:6px; font:700 15px ui-monospace, monospace; }
+.summary { font-size:18px; line-height:1.8; list-style:none; padding:0; margin:0; text-align:center; }
+.settingspage .sgrid { display:grid; grid-template-columns:1fr 1fr; gap:12px 20px; width:100%; background:rgba(27,33,45,.92); padding:18px; border-radius:14px; box-sizing:border-box; }
+.sgrid label { display:flex; flex-direction:column; gap:6px; font-size:15px; } .sgrid label.ck { flex-direction:row; align-items:center; gap:8px; }
+.sgrid select { padding:8px; border-radius:8px; background:#0f141c; color:var(--ink); border:1px solid rgba(255,255,255,.2); font-size:14px; }
+.menu .lo { flex-direction:row; gap:8px; }

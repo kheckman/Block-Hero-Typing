@@ -6,8 +6,8 @@ import { TypingSession, type SessionStats } from './typing/engine';
 import { SkillModel, TIERS, type TierId } from './typing/adaptive';
 import { promptFor, phraseFor, type Activity } from './typing/content';
 import { Hud } from './ui/hud';
-import { showStartMenu } from './ui/menu';
-import { DIFFICULTIES, loadSave, writeSave, type Difficulty, type SaveData } from './game/save';
+import { showStartMenu, type RunSetup } from './ui/menu';
+import { DIFFICULTIES, LEARN_STAGES, loadSave, writeSave, type SaveData } from './game/save';
 import { ActiveClock } from './game/clock';
 import { RECIPES, whyNot } from './game/recipes';
 import { DayNight, NIGHT_MS, CYCLE_MS, DAY_MS } from './game/daynight';
@@ -108,16 +108,25 @@ async function boot(): Promise<void> {
   });
   env.controls.autoRotate = false;
   if (choice.kind !== 'continue' && existing) env.reset(newSeed());
-  if (choice.kind === 'continue' && existing) startGame(env, existing.difficulty, !!existing.lettersOnly, existing, undefined, '', false);
-  else if (choice.kind === 'new') startGame(env, choice.difficulty, choice.lettersOnly, null, undefined, '', choice.skipTutorial);
-  else if (choice.kind === 'placement') {
-    const r = await runPlacement(hudRoot, choice.lettersOnly ? 3 : 5);
-    startGame(env, r.difficulty, choice.lettersOnly, null, r.tier,
-      `Placement: ${TIERS[r.tier].name} · ${r.wpm.toFixed(0)} WPM · ${(r.accuracy * 100).toFixed(0)}% accuracy`, choice.skipTutorial);
+  if (choice.kind === 'continue' && existing) {
+    startGame(env, {
+      difficulty: existing.difficulty, lettersOnly: !!existing.lettersOnly, skipTutorial: !!existing.skipGuides,
+      typingMode: existing.typingMode ?? 'adaptive', learnStage: existing.learnStage ?? 0, startTier: existing.skill.tier as TierId, placement: false,
+    }, existing);
+  } else if (choice.kind === 'new') {
+    const setup = choice.setup;
+    let intro = '';
+    if (setup.typingMode === 'adaptive' && setup.placement) {
+      const r = await runPlacement(hudRoot, setup.lettersOnly ? 3 : 5);
+      setup.startTier = r.tier;
+      intro = `Placement: ${TIERS[r.tier].name} · ${r.wpm.toFixed(0)} WPM · ${(r.accuracy * 100).toFixed(0)}% accuracy`;
+    }
+    startGame(env, setup, null, intro);
   }
 }
 
-function startGame(env: Env, difficulty: Difficulty, lettersOnly: boolean, save: SaveData | null, placedTier?: TierId, intro = '', skipTutorial = false): void {
+function startGame(env: Env, setup: RunSetup, save: SaveData | null, intro = ''): void {
+  const { difficulty, lettersOnly, skipTutorial } = setup;
   const { world, scene, camera, sun, hemi } = env;
 
   // Camp: campfire at the map center. Mobs walk toward it at night.
@@ -223,18 +232,25 @@ function startGame(env: Env, difficulty: Difficulty, lettersOnly: boolean, save:
   };
   const settings = loadSettings();
   mobs.autoTarget = settings.autoTarget;
+  document.body.classList.toggle('prompt-mid', settings.promptMiddle);
 
   const maxTier: TierId = lettersOnly ? 3 : 5;
-  const startTier = Math.min(placedTier ?? DIFFICULTIES.find((d) => d.id === difficulty)!.startTier, maxTier) as TierId;
+  const cap = (t: number) => Math.min(t, maxTier) as TierId;
+  // Typing level: "learning" mode is set by stage and area (tutorial, then the meadow); "challenge" mode adapts.
+  const learning = setup.typingMode === 'learn';
+  const stage = LEARN_STAGES[setup.learnStage] ?? LEARN_STAGES[0];
+  const tutDoneAtStart = save ? (save.tutorialDone ?? true) : skipTutorial;
+  const startTier = learning ? cap(tutDoneAtStart ? stage.meadow : stage.tutorial) : cap(setup.startTier);
   const skill = save ? SkillModel.fromJSON(save.skill) : new SkillModel(startTier);
   skill.maxTier = maxTier;
+  skill.locked = learning;
   if (skill.tier > maxTier) skill.tier = maxTier;
   const inv: Record<string, number> = { wood: 0, stone: 0, torch: 0, seeds: 0, treeseed: 0, sunroot: 0, ...(save?.inventory ?? {}) };
   const farm = new Farm(scene, world, camp.x, camp.z, save?.farm);
   const nursery = new Nursery(scene, world, save?.saplings);
   const bench = { x: camp.x + 2, z: camp.z }; // workbench spot
   const quests = new QuestLog(save?.quests);
-  quests.ready = () => !tut && !cycle.isNight && frozen === 0 && !paused && !menuOpen; // quest lines only in daylight
+  quests.ready = () => !tut && !cycle.isNight && frozen === 0 && !paused && !menuOpen && !midWord(); // daylight, never mid-word
   {
     const emit = quests.emit.bind(quests);
     quests.emit = (e, n = 1, d) => { evt[e] = (evt[e] ?? 0) + n; if (!tut) emit(e, n, d); };
@@ -245,7 +261,7 @@ function startGame(env: Env, difficulty: Difficulty, lettersOnly: boolean, save:
   });
   // Every quest line is a freeze you confirm with Enter; intros then stay pinned as the current job.
   quests.onSay = (who, text, kind) => {
-    announce(who, text).then(() => { if (kind === 'intro' && quests.started) hud.task(`${who}:`, text, NPC_LOOK[who].color); });
+    announce(who, text).then(() => { if (kind === 'intro' && quests.started && !quests.current?.noPin) hud.task(`${who}:`, text, NPC_LOOK[who].color); });
   };
   quests.onGift = (rw) => {
     for (const [k, n] of Object.entries(rw)) inv[k] = (inv[k] ?? 0) + n;
@@ -271,14 +287,14 @@ function startGame(env: Env, difficulty: Difficulty, lettersOnly: boolean, save:
           : m === 'build' ? !blockedFor('build', recipeIdx, Math.max(0, MATERIALS.findIndex((mt) => mt.id === arg)))
           : m ? !blockedFor(m as Mode) : true) && frozen === 0 && !menuOpen
         : false;
-      await waitFor(() => quests.current !== q || (ready() && !paused));
+      await waitFor(() => quests.current !== q || (ready() && !paused && !midWord()));
       if (quests.current !== q) { guiding = false; return; }
       frozen++; syncClock();
       const go = await bigKeyPrompt(hudRoot, 'TAB', 'Press TAB to open your menu', ['Tab']);
       frozen--; syncClock();
       if (go) await openMenu(q.guide);
       guiding = false;
-    }, 1500);
+    }, 300);
   };
   let lastRemind = '';
   const questTick = () => {
@@ -359,6 +375,8 @@ function startGame(env: Env, difficulty: Difficulty, lettersOnly: boolean, save:
   let warned30 = -1; // day number we already warned about nightfall
   let seenLevelUp = !!save?.seenLevelUp;
   const waiters: { test: () => boolean; resolve: () => void }[] = [];
+  /** True while the player is partway through a word (don't interrupt with dialogs or prompts). */
+  const midWord = () => (fighting() ? (mobs.locked?.session.pos ?? 0) > 0 : session.pos > 0 && !session.done);
   const syncClock = () => { clock.paused = paused || menuFreeze || frozen > 0 || tut; };
   const still = () => paused || menuFreeze || frozen > 0;
   let menuOpen = false;
@@ -371,17 +389,23 @@ function startGame(env: Env, difficulty: Difficulty, lettersOnly: boolean, save:
   const blockFor = (m: Mode) => (m === 'mine' ? Block.Stone : Block.Log);
   const nodesFor = (m: Mode) => (m === 'mine' ? world.rocks : world.trees);
   const combatWord = () => promptFor('combat', skill.tier, skill.weakKeys());
-  // Night tuning per difficulty: forgiving on Beginner, crowded and wordy on Expert.
-  const NIGHT_CFG: Record<Difficulty, { base: number; perDay: number; group: [number, number]; phrase: number }> = {
-    beginner: { base: 5, perDay: 2, group: [1, 1], phrase: 1 },
-    intermediate: { base: 7, perDay: 3, group: [1, 2], phrase: 1 },
-    advanced: { base: 9, perDay: 3, group: [2, 2], phrase: 2 },
-    expert: { base: 12, perDay: 4, group: [2, 3], phrase: 3 },
-  };
-  const nightCfg = NIGHT_CFG[difficulty];
-  /** Bramblbacks carry multi-word phrases on Advanced/Expert. */
-  const mobWord = (kind: MobKind) => kind === 'bramblback' && nightCfg.phrase > 1
-    ? phraseFor(skill.tier, nightCfg.phrase, skill.weakKeys())
+  // Night plan per monster difficulty. Night k=1 is the first real night (Day 2); everything ramps gently.
+  type NightPlan = { n: number; group: [number, number]; phrase: number; hp: { gloomling: number; bramblback: number }; brambleShare: number };
+  function nightPlan(day: number): NightPlan {
+    const k = Math.max(1, day - 1);
+    const P = (n: number, group: [number, number], phrase: number, g: number, b: number, share: number): NightPlan =>
+      ({ n: Math.min(30, n), group, phrase, hp: { gloomling: g, bramblback: b }, brambleShare: share });
+    switch (difficulty) {
+      case 'beginner': return P(3 + (k - 1), [1, 1], 1, 1, 2, k >= 2 ? 0.25 : 0);
+      case 'intermediate': return P(4 + 2 * (k - 1), k >= 2 ? [1, 2] : [1, 1], 1, 1, 3, k >= 2 ? 0.33 : 0.2);
+      case 'advanced': return P(5 + 3 * (k - 1), k >= 3 ? [2, 2] : [1, 2], k >= 3 ? 2 : 1, k >= 5 ? 2 : 1, k >= 4 ? 4 : 3, 0.33);
+      default: return P(6 + 4 * (k - 1), k >= 3 ? [2, 3] : [1, 2], k >= 4 ? 3 : k >= 2 ? 2 : 1, k >= 3 ? 2 : 1, k >= 5 ? 5 : k >= 3 ? 4 : 3, 0.35);
+    }
+  }
+  let tonight = nightPlan(save?.day ?? 1);
+  /** Bramblbacks carry multi-word phrases on tougher nights. */
+  const mobWord = (kind: MobKind) => kind === 'bramblback' && tonight.phrase > 1
+    ? phraseFor(skill.tier, tonight.phrase, skill.weakKeys())
     : combatWord();
   let nightCraft = false; // true while crafting/building at night (not fighting)
   const plan = wallPlan(camp.x, camp.z);
@@ -410,7 +434,7 @@ function startGame(env: Env, difficulty: Difficulty, lettersOnly: boolean, save:
 
   function persist(force = false): void {
     const data: SaveData = {
-      version: 1, tutorialDone, skipGuides, seenLevelUp, lessons: [...lessons], runId, keystrokes, seed: env.seed, difficulty, lettersOnly, edits: [...world.edits], inventory: inv, tools: [...tools],
+      version: 1, typingMode: setup.typingMode, learnStage: setup.learnStage, tutorialDone, skipGuides, seenLevelUp, lessons: [...lessons], runId, keystrokes, seed: env.seed, difficulty, lettersOnly, edits: [...world.edits], inventory: inv, tools: [...tools],
       activeMs: clock.activeMs, points: totalPoints, starsEarned, tasks, skill: skill.toJSON(), savedAt: Date.now(), day: cycle.day, dayT: cycle.t, hp, farm: farm.plots, saplings: nursery.saplings, quests: quests.toJSON(),
     };
     writeSave(data);
@@ -598,11 +622,12 @@ function startGame(env: Env, difficulty: Difficulty, lettersOnly: boolean, save:
   }
 
   function startNight(): void {
-    const n = Math.min(30, nightCfg.base + nightCfg.perDay * (cycle.day - 1));
-    const brambles = Math.max(1, Math.floor(n / 3));
+    tonight = nightPlan(cycle.day);
+    const n = tonight.n;
+    const brambles = Math.floor(n * tonight.brambleShare);
     toSpawn = Array.from({ length: n }, (_, i) => (i < brambles ? 'bramblback' : 'gloomling') as MobKind)
       .sort(() => Math.random() - 0.5);
-    const avgGroup = (nightCfg.group[0] + nightCfg.group[1]) / 2;
+    const avgGroup = (tonight.group[0] + tonight.group[1]) / 2;
     spawnGap = (NIGHT_MS * 0.6) / Math.ceil(n / avgGroup) / 1000;
     spawnTimer = 2;
     nightOver = false;
@@ -632,12 +657,12 @@ function startGame(env: Env, difficulty: Difficulty, lettersOnly: boolean, save:
 
   /** Spawn a group (size by difficulty); called on the night timer. */
   function spawnGroup(): void {
-    const [lo, hi] = nightCfg.group;
+    const [lo, hi] = tonight.group;
     const size = Math.min(toSpawn.length, lo + Math.floor(Math.random() * (hi - lo + 1)));
     const speedScale = Math.min(1.3, Math.max(0.6, skill.speedFactor)) * (skill.assist ? 0.6 : 1);
     for (let i = 0; i < size; i++) {
       const kind = toSpawn.pop()!;
-      mobs.spawn(kind, mobs.uniqueWord(() => mobWord(kind)), speedScale);
+      mobs.spawn(kind, mobs.uniqueWord(() => mobWord(kind)), speedScale, { hp: tonight.hp[kind] });
     }
   }
 
@@ -808,6 +833,8 @@ function startGame(env: Env, difficulty: Difficulty, lettersOnly: boolean, save:
     <div class="pausebox">
       <h2>Paused</h2>
       <div class="pausestats"></div>
+      <label><input type="checkbox" data-k="promptMiddle"> Show the words to type near the middle of the screen
+        <small>Off puts them at the bottom.</small></label>
       <label><input type="checkbox" data-k="menuPauses"> The action menu (Tab) pauses the game</label>
       <label><input type="checkbox" data-k="autoTarget"> Auto-target nearest creature
         <small>Locks onto the closest creature between words. Never switches mid-word.</small></label>
@@ -821,11 +848,12 @@ function startGame(env: Env, difficulty: Difficulty, lettersOnly: boolean, save:
       <p><small>Press Esc to resume</small></p>
     </div>`;
   pauseEl.querySelectorAll<HTMLInputElement>('input[data-k]').forEach((cb) => {
-    const k = cb.dataset.k as 'autoTarget' | 'cameraFollow' | 'followPlayer' | 'menuPauses';
+    const k = cb.dataset.k as 'autoTarget' | 'cameraFollow' | 'followPlayer' | 'menuPauses' | 'promptMiddle';
     cb.checked = settings[k];
     cb.addEventListener('change', () => {
       settings[k] = cb.checked;
       mobs.autoTarget = settings.autoTarget;
+      document.body.classList.toggle('prompt-mid', settings.promptMiddle);
       saveSettings(settings);
       syncCamBtn();
       applyFollowMode();
@@ -924,7 +952,8 @@ function startGame(env: Env, difficulty: Difficulty, lettersOnly: boolean, save:
       if (paused) {
         const st = pauseEl.querySelector('.pausestats')!;
         const rows: [string, string][] = [
-          ['Difficulty', `${DIFFICULTIES.find((d) => d.id === difficulty)!.label}${lettersOnly ? ' · Letters & Punctuation' : ''}`],
+          ['Creatures', DIFFICULTIES.find((d) => d.id === difficulty)!.label],
+          ['Typing', `${learning ? `Learning: ${stage.label}` : 'Challenge mode'}${lettersOnly ? ' · Letters & Punctuation' : ''}`],
           ['Points', String(totalPoints)], ['Stars', tasks ? `${(starsEarned / tasks).toFixed(1)} avg` : '—'],
           ['Typing level', TIERS[skill.tier].name], ['Speed', `${skill.wpm.toFixed(0)} WPM`], ['Accuracy', `${(skill.accuracy * 100).toFixed(0)}%`],
           ['Practice keys', skill.weakKeys().join(' ').toUpperCase() || '—'], ['Play time', tut ? 'starts on Day 2' : clock.format()],
@@ -1018,15 +1047,13 @@ function startGame(env: Env, difficulty: Difficulty, lettersOnly: boolean, save:
     hud.clearTask();
     idleFace = who;
     mode = 'idle';
-    newSession();
-    await sleep(60);
-    await waitFor(() => player.arrived);
+    newSession(); // start walking back; the next line shows right away while they walk
   }
   /** Freeze, big TAB key, guided menu. Repeats if skipped so the lesson can't be missed. */
   async function menuStep(guide: GuideStep[]): Promise<void> {
     const want = guide[guide.length - 1].item;
     for (let tries = 0; tries < 5; tries++) {
-      await waitFor(() => !paused && !menuOpen && frozen === 0);
+      await waitFor(() => !paused && !menuOpen && frozen === 0 && !midWord());
       frozen++; syncClock();
       await bigKeyPrompt(hudRoot, 'TAB', 'Press TAB to open your menu', ['Tab']);
       frozen--; syncClock();
@@ -1244,7 +1271,7 @@ function startGame(env: Env, difficulty: Difficulty, lettersOnly: boolean, save:
   let dialogChain: Promise<void> = Promise.resolve();
   function announce(who: Giver, text: string): Promise<void> {
     dialogChain = dialogChain.then(async () => {
-      await waitFor(() => !paused && !menuOpen);
+      await waitFor(() => !paused && !menuOpen && !midWord());
       frozen++; syncClock();
       await hud.dialog(`${who}:`, text, NPC_LOOK[who].color);
       frozen--; syncClock();
@@ -1263,6 +1290,10 @@ function startGame(env: Env, difficulty: Difficulty, lettersOnly: boolean, save:
     syncClock();
     newSession();
     persist(true);
+    if (learning && cap(stage.meadow) > skill.tier) {
+      skill.tier = cap(stage.meadow);
+      announce('Wren', `⬆️ Typing difficulty increased! In the meadow you will practice: ${TIERS[skill.tier].name}.`);
+    }
     quests.start();
     questTick();
   }
@@ -1327,10 +1358,13 @@ function startGame(env: Env, difficulty: Difficulty, lettersOnly: boolean, save:
     }
     for (const w of [...waiters]) if (w.test()) { waiters.splice(waiters.indexOf(w), 1); w.resolve(); }
     if (!still() && !menuOpen && frozen === 0) idleMs += fdt * 1000;
-    if (!still()) {
+    // Characters keep walking during dialogs; the pause menu and a pausing action menu stop them.
+    if (!paused && !menuFreeze) {
       for (const n of npcs) n.update(fdt);
       player.update(fdt);
       if (player.arrived !== lastArrived) { lastArrived = player.arrived; render(); }
+    }
+    if (!still()) {
       fx.update(fdt);
       fireflies.update(t, cycle.daylight);
     }
@@ -1340,7 +1374,10 @@ function startGame(env: Env, difficulty: Difficulty, lettersOnly: boolean, save:
       const tight = settings.camTightness;
       const tr = player.travel;
       if (tr.remaining > 2.5) camYawGoal = tr.heading;
-      if (tr.remaining < 0.1) camYawGoal = camYaw; // stopped: the camera stops turning too
+      else if (settings.cameraFollow && fighting() && mobs.locked) {
+        // Turn toward the creature you're fighting (camera behind you, looking at it).
+        camYawGoal = Math.atan2(mobs.locked.x + 0.5 - player.root.position.x, mobs.locked.z + 0.5 - player.root.position.z);
+      } else if (tr.remaining < 0.1) camYawGoal = camYaw; // stopped: the camera stops turning too
       let dYaw = camYawGoal - camYaw;
       dYaw = Math.atan2(Math.sin(dYaw), Math.cos(dYaw));
       if (Math.abs(dYaw) > 0.02) camYaw += dYaw * Math.min(1, fdt * (0.3 + tight * 0.2));

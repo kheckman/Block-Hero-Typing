@@ -233,6 +233,8 @@ export class Hud {
     this.prompt.classList.remove('slip');
     void this.prompt.offsetWidth; // restart animation
     this.prompt.classList.add('slip');
+    // Clear it when done, so hiding/showing the box later doesn't replay the shake.
+    this.prompt.addEventListener('animationend', () => this.prompt.classList.remove('slip'), { once: true });
   }
 
   setStats(lines: string[]): void {

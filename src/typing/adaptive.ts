@@ -23,6 +23,8 @@ export class SkillModel {
   samples = 0;
   failStreak = 0;
   samplesAtTier = 0;
+  /** Learning mode: the level is set by the area, not by speed. */
+  locked = false;
   /** Set when the tier changes; the game reads and clears it to tell the player. */
   changed: 'up' | 'down' | null = null;
   /** Highest tier allowed. 3 in Letters & Punctuation Only mode (no numbers/symbols). */
@@ -76,6 +78,7 @@ export class SkillModel {
   }
 
   private adjustTier(): void {
+    if (this.locked) return;
     this.samplesAtTier++;
     // Stages: at least 15 tasks at a level before moving up, one level at a time.
     if (this.samples < 8 || this.samplesAtTier < 15) return;

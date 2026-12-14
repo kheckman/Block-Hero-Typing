@@ -4,11 +4,31 @@ import type { SkillModel } from '../typing/adaptive';
 
 export type Difficulty = 'beginner' | 'intermediate' | 'advanced' | 'expert';
 
-export const DIFFICULTIES: { id: Difficulty; label: string; startTier: 0 | 2 | 3 | 4; blurb: string }[] = [
-  { id: 'beginner', label: 'Beginner', startTier: 0, blurb: 'Learning the home row' },
-  { id: 'intermediate', label: 'Intermediate', startTier: 2, blurb: 'Know all the letters' },
-  { id: 'advanced', label: 'Advanced', startTier: 3, blurb: 'Capitals and punctuation' },
-  { id: 'expert', label: 'Expert', startTier: 4, blurb: 'Numbers, symbols, speed' },
+/** Night-creature difficulty (leaderboards are grouped by this). Every setting ramps up night by night. */
+export const DIFFICULTIES: { id: Difficulty; label: string; icon: string; blurb: string }[] = [
+  { id: 'beginner', label: 'Gentle', icon: '🐣', blurb: 'Few creatures, easy to beat. Great for young players.' },
+  { id: 'intermediate', label: 'Normal', icon: '🛡️', blurb: 'A fair fight that grows each night.' },
+  { id: 'advanced', label: 'Hard', icon: '⚔️', blurb: 'More creatures, tougher ones, longer words.' },
+  { id: 'expert', label: 'Fierce', icon: '🔥', blurb: 'Crowded nights. You will need strong walls.' },
+];
+
+/** "Learning to type" stages: typing level during the tutorial, then in the meadow (each new area adds a step). */
+export const LEARN_STAGES: { icon: string; label: string; blurb: string; tutorial: 0 | 1 | 2 | 3 | 4 | 5; meadow: 0 | 1 | 2 | 3 | 4 | 5 }[] = [
+  { icon: '🐣', label: 'Just starting', blurb: 'Home row keys only (A S D F, J K L ;).', tutorial: 0, meadow: 0 },
+  { icon: '🏠', label: 'I know the home row', blurb: 'Adds the top row after the tutorial.', tutorial: 0, meadow: 1 },
+  { icon: '⬆️', label: 'I know the home and top rows', blurb: 'Adds the bottom row after the tutorial.', tutorial: 1, meadow: 2 },
+  { icon: '🔤', label: 'I know all the letters', blurb: 'Adds capitals and bigger words.', tutorial: 2, meadow: 3 },
+  { icon: '📝', label: 'I can type sentences', blurb: 'Adds numbers.', tutorial: 3, meadow: 4 },
+  { icon: '🔢', label: 'I know letters and numbers', blurb: 'Starts with numbers and adds symbols.', tutorial: 4, meadow: 5 },
+  { icon: '🏆', label: "I'm a master", blurb: 'Full typing difficulty from the start.', tutorial: 5, meadow: 5 },
+];
+
+/** "Challenge me" (adaptive) starting points. */
+export const ADAPTIVE_STARTS: { icon: string; label: string; blurb: string; tier: 0 | 2 | 3 | 4 }[] = [
+  { icon: '🏠', label: 'Home row', blurb: 'Start easy and level up fast.', tier: 0 },
+  { icon: '🔤', label: 'All letters', blurb: 'Lowercase words.', tier: 2 },
+  { icon: '📝', label: 'Sentences', blurb: 'Capitals and punctuation.', tier: 3 },
+  { icon: '🔢', label: 'Numbers and symbols', blurb: 'The full keyboard.', tier: 4 },
 ];
 
 export interface SaveData {
@@ -24,6 +44,8 @@ export interface SaveData {
   keystrokes?: number;
   seed: number;
   difficulty: Difficulty;
+  typingMode?: 'learn' | 'adaptive';
+  learnStage?: number;
   /** Letters & Punctuation Only: no numbers or symbols beyond ? . , " ' ! : ; — fixed per run, shown on leaderboards. */
   lettersOnly?: boolean;
   edits: [number, Block][];

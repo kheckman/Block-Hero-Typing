@@ -16,6 +16,7 @@ export interface Quest {
   has?: (s: QuestState) => number; // progress from game state instead of events
   reward?: Record<string, number>;
   gift?: Record<string, number>; // handed over when the quest starts
+  noPin?: boolean; // don't keep the intro pinned on screen
   status?: (s: QuestState) => string; // custom progress text
   /** Live instruction that replaces the intro as the situation changes. */
   remind?: (s: QuestState) => string;
@@ -51,7 +52,7 @@ export const QUESTS: Quest[] = [
     intro: 'Your Sunroot is ripe! See the orange tops? Let us harvest it!',
     outro: 'Roast them at the fire (Craft → Roast Sunroot) — they heal you right up!', reward: { seeds: 2 } },
   { id: 'hunt', giver: 'Wren', title: 'Defeat 15 creatures', n: 15, event: 'kill',
-    intro: 'More monsters are coming! Defeat them all!',
+    noPin: true, intro: 'More monsters will be coming! Defeat them all!',
     outro: 'The meadow creatures fear the sound of your keys now.' },
   { id: 'nights', giver: 'Wren', title: 'Survive 3 more nights', n: 3, event: 'night',
     intro: 'Hold the camp for three more nights. Then we talk about the caves to the east...',
@@ -112,7 +113,7 @@ export class QuestLog {
     // Next quest begins shortly (or later, if it has a start condition — check() handles that).
     if (next && !next.when) {
       const tryBegin = () => { if (this.current !== next || this.started) return; if (this.ready()) this.begin(next); else setTimeout(tryBegin, 1000); };
-      setTimeout(tryBegin, 5000);
+      setTimeout(tryBegin, 1500);
     }
   }
 

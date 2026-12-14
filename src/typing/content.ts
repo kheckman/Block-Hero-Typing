@@ -14,6 +14,7 @@ export const ACTIVITY_WORDS = data.activities as Record<'gather' | 'craft' | 'co
 
 /** Pick a prompt for the tier, preferring items that exercise weak keys. */
 export function pickPrompt(tier: TierId, weakKeys: string[] = [], avoid?: string): string {
+  if (tier === 5) return symbolSentence(avoid); // the raw tier-5 list is code-like; build real sentences instead
   const pool = POOLS[tier].filter((w) => w !== avoid);
   const weighted = pool.map((w) => {
     const hits = weakKeys.reduce((n, k) => n + (w.toLowerCase().includes(k) ? 1 : 0), 0);
@@ -50,14 +51,48 @@ export function promptFor(activity: Activity, tier: TierId, weakKeys: string[] =
     const short = POOLS[tier].filter((x) => x.split(' ').length <= maxWords && x !== avoid);
     return short.length ? short[Math.floor(Math.random() * short.length)] : pickPrompt(tier, weakKeys, avoid);
   }
-  const w = pick(ACTIVITY_WORDS[activity]);
-  if (tier === 3) return w[0].toUpperCase() + w.slice(1);
-  if (tier === 4) return `${w} ${2 + Math.floor(Math.random() * 98)}`;
-  return pick([`[${w}]`, `(${w})`, `${w}!`, `${w}?`, `#${w}`]); // one clean symbol, never a jumble
+  return singleWord(activity, tier);
 }
 
 /** Multi-word phrase: real sentences from the tier pool once punctuation is in play. */
 export function phraseFor(tier: TierId, words: number, weakKeys: string[] = []): string {
   if (tier >= 3) return pickPrompt(tier, weakKeys);
   return Array.from({ length: words }, () => pickPrompt(tier, weakKeys)).join(' ');
+}
+
+const capWord = (w: string) => w[0].toUpperCase() + w.slice(1);
+const num = () => 2 + Math.floor(Math.random() * 98);
+
+/** One word that mixes in everything unlocked so far (capitals, then numbers, then a single clean symbol). */
+function singleWord(activity: Activity, tier: TierId): string {
+  const w = pick(ACTIVITY_WORDS[activity]);
+  const opts: (() => string)[] = [() => w, () => capWord(w)];
+  if (tier >= 3) opts.push(() => capWord(w), () => `${capWord(w)}!`);
+  if (tier >= 4) opts.push(() => `${w} ${num()}`, () => `${capWord(w)} ${num()}`);
+  if (tier >= 5) opts.push(() => `[${w}]`, () => `(${capWord(w)})`, () => `#${w}`, () => `${w} & ${pick(ACTIVITY_WORDS[activity])}`);
+  return pick(opts)();
+}
+
+/** A natural sentence (from the sentence/number lists) with one or two everyday symbols added. */
+function symbolSentence(avoid?: string): string {
+  const base = [...POOLS[3], ...POOLS[4]];
+  // Natural-looking symbol use; at most one change to a number per sentence.
+  const numOps: ((x: string) => string)[] = [(x) => x.replace(/ (\d+) /, ' #$1 '), (x) => x.replace(/ (\d+) /, ' $1+ ')];
+  const ops: ((x: string) => string)[] = [
+    (x) => x.replace(/ and /, ' & '),
+    (x) => `${pick(['Tip:', 'Note:', 'Quest:', 'Map:'])} ${x}`,
+    (x) => x.replace(/([.!?])$/, ` (${pick(['quickly', 'again', 'at dawn', 'before dark', 'with care'])})$1`),
+    (x) => x.replace(/\.$/, '!'),
+    pick(numOps),
+  ];
+  for (let tries = 0; tries < 8; tries++) {
+    let t = pick(base);
+    let changed = 0;
+    for (const op of [...ops].sort(() => Math.random() - 0.5)) {
+      const n = op(t);
+      if (n !== t) { t = n; if (++changed >= 2) break; }
+    }
+    if (changed && t !== avoid) return t;
+  }
+  return pick(base);
 }
