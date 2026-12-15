@@ -5,11 +5,12 @@ import { Block, isBuilt, type VoxelWorld } from '../world/voxel';
 import { WALL_HP } from './build';
 import { TypingSession } from '../typing/engine';
 
-export type MobKind = 'gloomling' | 'bramblback';
+export type MobKind = 'gloomling' | 'bramblback' | 'thornsprite';
 
 const KINDS: Record<MobKind, { hp: number; speed: number; hit: number; scale: number }> = {
   gloomling: { hp: 1, speed: 1.7, hit: 8, scale: 1 },
   bramblback: { hp: 3, speed: 0.9, hit: 15, scale: 1 },
+  thornsprite: { hp: 1, speed: 2.2, hit: 6, scale: 1 }, // forest: fast, zigzags
 };
 
 export interface Mob {
@@ -47,6 +48,18 @@ function buildMob(kind: MobKind): { group: THREE.Group; body: THREE.Mesh } {
     const e1 = box(0.16, 0.16, 0.05, 0xb8f0ff, true), e2 = e1.clone();
     e1.position.set(-0.18, 0.5, 0.41); e2.position.set(0.18, 0.5, 0.41);
     g.add(body, e1, e2);
+  } else if (kind === 'thornsprite') {
+    body = box(0.55, 0.7, 0.55, 0x3f6b2a);
+    body.position.y = 0.55;
+    g.add(body);
+    for (const [sx, sy, sz] of [[0.32, 0.7, 0], [-0.32, 0.6, 0], [0, 0.95, 0.2], [0, 0.45, -0.32]]) {
+      const thorn = box(0.12, 0.12, 0.3, 0x8a5a2b);
+      thorn.position.set(sx, sy, sz); thorn.rotation.set(0.6, sx * 2, 0.3);
+      g.add(thorn);
+    }
+    const e1 = box(0.12, 0.12, 0.05, 0xd7ff6a, true), e2 = e1.clone();
+    e1.position.set(-0.12, 0.65, 0.28); e2.position.set(0.12, 0.65, 0.28);
+    g.add(e1, e2);
   } else {
     body = box(1.2, 0.9, 1.6, 0x4d5a2c);
     body.position.y = 0.55;
@@ -219,7 +232,11 @@ export class MobManager {
           m.stuckT = 0; m.bestD = undefined;
         }
         const step = Math.min(m.speed * dt, d - 2.2);
-        const nx = m.x + ((this.camp.x - m.x) / d) * step, nz = m.z + ((this.camp.z - m.z) / d) * step;
+        let nx = m.x + ((this.camp.x - m.x) / d) * step, nz = m.z + ((this.camp.z - m.z) / d) * step;
+        if (m.kind === 'thornsprite' && d > 4) { // zigzag sideways while closing in
+          const w = Math.sin(t / 260 + m.x) * step * 1.4;
+          nx += (-(this.camp.z - m.z) / d) * w; nz += ((this.camp.x - m.x) / d) * w;
+        }
         const cx = Math.floor(nx + 0.5), cz = Math.floor(nz + 0.5);
         const wy = this.world.heightAt(cx, cz) + 1;
         m.clawing = false;
@@ -236,7 +253,7 @@ export class MobManager {
         if (m.attackCd <= 0) { dmg += KINDS[m.kind].hit * damageTakenScale; m.attackCd = 1.5; }
       }
       const gy = this.world.heightAt(Math.floor(m.x), Math.floor(m.z)) + 1;
-      const hop = m.kind === 'gloomling' ? Math.abs(Math.sin(t / 120)) * 0.3 : 0;
+      const hop = m.kind === 'gloomling' ? Math.abs(Math.sin(t / 120)) * 0.3 : m.kind === 'thornsprite' ? Math.abs(Math.sin(t / 90)) * 0.2 : 0;
       m.group.position.set(m.x + 0.5, gy + hop, m.z + 0.5);
       m.group.lookAt(this.camp.x + 0.5, gy, this.camp.z + 0.5);
       m.flash = Math.max(0, m.flash - dt);

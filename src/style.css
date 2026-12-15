@@ -242,3 +242,6 @@ body.prompt-mid .starpop { bottom:auto; top:calc(60% - 100px); }
 .sgrid label { display:flex; flex-direction:column; gap:6px; font-size:15px; } .sgrid label.ck { flex-direction:row; align-items:center; gap:8px; }
 .sgrid select { padding:8px; border-radius:8px; background:#0f141c; color:var(--ink); border:1px solid rgba(255,255,255,.2); font-size:14px; }
 .menu .lo { flex-direction:row; gap:8px; }
+
+.fade { position:fixed; inset:0; background:#000; opacity:0; pointer-events:none; transition:opacity .45s; z-index:15; }
+.fade.on { opacity:1; }

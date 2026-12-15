@@ -1,8 +1,8 @@
 // Starter quest line (original characters). Event-driven counters; quests auto-advance.
-export type QuestEvent = 'wood' | 'stone' | 'craft' | 'build' | 'plant' | 'harvest' | 'kill' | 'night' | 'water' | 'tree' | 'menu' | 'fell';
-export type Giver = 'Wren' | 'Brannoc' | 'Pip';
+export type QuestEvent = 'wood' | 'stone' | 'craft' | 'build' | 'plant' | 'harvest' | 'kill' | 'night' | 'water' | 'tree' | 'menu' | 'fell' | 'travel' | 'elderwood' | 'berries' | 'pick';
+export type Giver = 'Wren' | 'Brannoc' | 'Pip' | 'Guide Book';
 
-export interface QuestState { tools: Set<string>; wallBuilt: number; isNight: boolean; nightInS: number; seeds: number; plots: number; thirsty: number; ripe: number }
+export interface QuestState { creaturesToNight4: number; tools: Set<string>; wallBuilt: number; isNight: boolean; nightInS: number; seeds: number; plots: number; thirsty: number; ripe: number }
 
 export interface Quest {
   id: string;
@@ -17,6 +17,10 @@ export interface Quest {
   reward?: Record<string, number>;
   gift?: Record<string, number>; // handed over when the quest starts
   noPin?: boolean; // don't keep the intro pinned on screen
+  unlock?: string; // area unlocked when this quest starts
+  giveTool?: string; // item handed over when the quest starts (e.g. the Guide Book)
+  /** Goal decided when the quest starts (overrides n). */
+  goal?: (s: QuestState) => number;
   status?: (s: QuestState) => string; // custom progress text
   /** Live instruction that replaces the intro as the situation changes. */
   remind?: (s: QuestState) => string;
@@ -51,20 +55,38 @@ export const QUESTS: Quest[] = [
       : 'Your Sunroot is growing. Keep it watered until the orange tops show.'), guide: [{ tab: 'Farm', item: 'harvest', say: '🧺 Harvest' }], giver: 'Pip', title: 'Harvest 3 Sunroot', n: 3, event: 'harvest',
     intro: 'Your Sunroot is ripe! See the orange tops? Let us harvest it!',
     outro: 'Roast them at the fire (Craft → Roast Sunroot) — they heal you right up!', reward: { seeds: 2 } },
-  { id: 'hunt', giver: 'Wren', title: 'Defeat 15 creatures', n: 15, event: 'kill',
+  { id: 'hunt', giver: 'Wren', title: 'Defeat the night creatures', n: 15, event: 'kill',
+    goal: (s) => Math.max(4, Math.min(15, Math.round(s.creaturesToNight4 * 0.85))), // done by the end of night 4
     noPin: true, intro: 'More monsters will be coming! Defeat them all!',
-    outro: 'The meadow creatures fear the sound of your keys now.' },
-  { id: 'nights', giver: 'Wren', title: 'Survive 3 more nights', n: 3, event: 'night',
-    intro: 'Hold the camp for three more nights. Then we talk about the caves to the east...',
-    outro: 'You are ready. Beyond the eastern ridge lie the Ember Caverns — and something old and winged sleeps beneath them. (The next region is coming soon!)' },
+    outro: 'The meadow creatures fear the sound of your keys now. You are ready to explore! West of here lies the Whispering Forest, full of tall elderwood trees.' },
+  { id: 'forest', giver: 'Wren', title: 'Travel to the Whispering Forest', n: 1, event: 'travel', detail: 'forest', unlock: 'forest',
+    guide: [{ tab: 'Camp', item: 'travel:forest', say: '🌲 Travel to the forest' }],
+    giveTool: 'book',
+    intro: 'Take this Guide Book. It will tell you what to do wherever you go, just like we did here. Travel to the forest from the Camp tab. You will set up a new camp there.',
+    outro: 'Welcome to the Whispering Forest! A campfire and workbench are ready. Creatures come here at night too, so build a wall.' },
+  { id: 'elder', giver: 'Guide Book', title: 'Chop 10 elderwood', n: 10, event: 'elderwood',
+    intro: 'Elderwood is dark and strong. Chop 10 elderwood.',
+    outro: 'Elderwood makes a much stronger wall than timber.' },
+  { id: 'berries', giver: 'Guide Book', title: 'Pick 6 berries', n: 6, event: 'berries',
+    guide: [{ tab: 'Gather', item: 'pick', say: '🫐 Pick berries' }],
+    intro: 'Berry bushes grow here. Pick 6 berries. Berry Jam heals!',
+    outro: 'Cook Berry Jam at the campfire (Craft tab) when you are hurt.' },
+  { id: 'elderwall', giver: 'Guide Book', title: 'Build 4 Elderwood Wall sections', n: 4, event: 'build', detail: 'elder',
+    intro: 'Protect your forest camp. Build 4 Elderwood Wall sections (Build tab).',
+    outro: 'Now that is a wall!' },
+  { id: 'thorns', giver: 'Guide Book', title: 'Defeat 8 Thornsprites', n: 8, event: 'kill', detail: 'thornsprite',
+    intro: 'Thornsprites live in this forest. They zigzag, so watch closely! Defeat 8 of them.',
+    outro: 'The forest is calmer now. Deep below the eastern hills lie the Ember Caverns, and something old and winged sleeps beneath them. (Coming soon!)' },
 ];
 
-export interface QuestSave { idx: number; progress: number }
+export interface QuestSave { idx: number; progress: number; n?: number }
 
 export class QuestLog {
   idx: number;
   progress: number;
   started = false;
+  /** Goal for the current quest (from goal() at start, else the quest's n). */
+  goalN: number | null = null;
   onSay: (who: Giver, text: string, kind: 'intro' | 'outro') => void = () => {};
   onReward: (r: Record<string, number>) => void = () => {};
   onGift: (r: Record<string, number>) => void = () => {};
@@ -77,6 +99,7 @@ export class QuestLog {
     this.progress = saved?.progress ?? 0;
     // A loaded quest without a start condition is already under way.
     this.started = !!saved && !QUESTS[this.idx]?.when;
+    this.goalN = saved?.n ?? null;
   }
 
   get current(): Quest | null { return QUESTS[this.idx] ?? null; }
@@ -84,8 +107,12 @@ export class QuestLog {
 
   start(): void { const q = this.current; if (q) this.begin(q); }
 
+  /** Set by the game so goal() can see the current situation when a quest begins. */
+  stateNow: (() => QuestState) | null = null;
+
   private begin(q: Quest): void {
     this.started = true;
+    this.goalN = q.goal && this.stateNow ? q.goal(this.stateNow()) : null;
     this.onSay(q.giver, q.intro, 'intro');
     if (q.gift) this.onGift(q.gift);
     this.onBegin(q);
@@ -103,12 +130,13 @@ export class QuestLog {
     if (!q || !this.ready()) return;
     if (!this.started) { if (q.when && q.when(s)) this.begin(q); return; } // waiting for its moment
     const p = q.has ? q.has(s) : this.progress;
-    if (p < q.n) return;
+    if (p < (this.goalN ?? q.n)) return;
     this.onSay(q.giver, q.outro, 'outro');
     if (q.reward) this.onReward(q.reward);
     this.idx++;
     this.progress = 0;
     this.started = false;
+    this.goalN = null;
     const next = this.current;
     // Next quest begins shortly (or later, if it has a start condition — check() handles that).
     if (next && !next.when) {
@@ -120,9 +148,10 @@ export class QuestLog {
   shown(s: QuestState): string {
     const q = this.current;
     if (!q) return '📜 All quests done — new adventures coming soon!';
-    const p = Math.min(q.n, q.has ? q.has(s) : this.progress);
-    return `📜 ${q.title} <b>${q.status ? q.status(s) : `${p}/${q.n}`}</b> <small>· ${q.giver}</small>`;
+    const n = this.goalN ?? q.n;
+    const p = Math.min(n, q.has ? q.has(s) : this.progress);
+    return `📜 ${q.title} <b>${q.status ? q.status(s) : `${p}/${n}`}</b> <small>· ${q.giver}</small>`;
   }
 
-  toJSON(): QuestSave { return { idx: this.idx, progress: this.progress }; }
+  toJSON(): QuestSave { return { idx: this.idx, progress: this.progress, n: this.goalN ?? undefined }; }
 }

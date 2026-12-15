@@ -20,7 +20,7 @@ export class PathGrid {
     if (h + 1 < WATER_Y) return null;
     const feet = w.get(x, h + 1, z), head = w.get(x, h + 2, z);
     const open = (b: Block) => b === Block.Air || b === Block.Door;
-    if (!open(feet) || (!open(head) && head !== Block.Leaves)) return null;
+    if (!open(feet) || (!open(head) && head !== Block.Leaves && head !== Block.ElderLeaves)) return null;
     if (w.rocks.some((r) => r.x === x && r.z === z)) return null;
     return h + 1;
   }

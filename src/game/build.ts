@@ -3,14 +3,15 @@ import { Block, type VoxelWorld } from '../world/voxel';
 
 export const WALL_R = 4;
 export interface WallCell { x: number; z: number; gate: boolean }
-export interface WallMaterial { id: 'timber' | 'stone'; name: string; block: Block; cost: Record<string, number>; hp: number }
+export interface WallMaterial { id: 'timber' | 'stone' | 'elder'; name: string; block: Block; cost: Record<string, number>; hp: number }
 
 export const MATERIALS: WallMaterial[] = [
   { id: 'timber', name: 'Timber Wall', block: Block.Plank, cost: { wood: 2 }, hp: 2 },
   { id: 'stone', name: 'Stone Wall', block: Block.Brick, cost: { stone: 2 }, hp: 5 },
+  { id: 'elder', name: 'Elderwood Wall', block: Block.ElderWall, cost: { elderwood: 2 }, hp: 4 },
 ];
 
-export const WALL_HP: Partial<Record<Block, number>> = { [Block.Plank]: 2, [Block.Brick]: 5, [Block.Door]: 3 };
+export const WALL_HP: Partial<Record<Block, number>> = { [Block.Plank]: 2, [Block.Brick]: 5, [Block.Door]: 3, [Block.ElderWall]: 4 };
 
 /** Ring cells ordered from the south gate around the camp. */
 export function wallPlan(cx: number, cz: number): WallCell[] {

@@ -119,3 +119,23 @@ export class Fireflies {
     p.needsUpdate = true;
   }
 }
+
+/** Little red berries on top of berry bushes (rebuilt when bushes change). */
+export class BerryDots {
+  private mesh: THREE.InstancedMesh | null = null;
+  constructor(private scene: THREE.Scene) {}
+  build(world: VoxelWorld): void {
+    if (this.mesh) { this.scene.remove(this.mesh); this.mesh.dispose(); }
+    const live = world.bushes.filter((b) => world.get(b.x, b.base, b.z) === Block.Leaves);
+    const m = new THREE.InstancedMesh(new THREE.BoxGeometry(0.16, 0.16, 0.16), new THREE.MeshLambertMaterial({ color: 0xd6304a }), live.length * 5);
+    const mat = new THREE.Matrix4();
+    let i = 0;
+    for (const b of live) for (let k = 0; k < 5; k++) {
+      const a = k * 1.3 + b.x, r = 0.3 + (k % 2) * 0.12;
+      mat.makeTranslation(b.x + 0.5 + Math.cos(a) * r, b.base + 0.5 + (k % 3) * 0.2 + 0.1, b.z + 0.5 + Math.sin(a) * r);
+      m.setMatrixAt(i++, mat);
+    }
+    this.mesh = m;
+    this.scene.add(m);
+  }
+}

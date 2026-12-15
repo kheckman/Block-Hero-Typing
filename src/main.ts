@@ -14,12 +14,13 @@ import { DayNight, NIGHT_MS, CYCLE_MS, DAY_MS } from './game/daynight';
 import { MobManager, type MobKind, type Mob } from './game/mobs';
 import { loadSettings, saveSettings } from './game/settings';
 import { createAtlas } from './world/textures';
-import { createWater, GrassField, Fireflies } from './world/decor';
+import { createWater, GrassField, Fireflies, BerryDots } from './world/decor';
 import { Player, Particles } from './game/player';
+import { AREAS, AREA_ORDER, type AreaId } from './game/areas';
 import { PathGrid, sides, type Cell } from './world/path';
 import { Farm, Nursery, type FarmTask } from './game/farm';
 import { openActionMenu, bigKeyPrompt, lastBigKey, type MenuTab, type GuideStep } from './ui/actionmenu';
-import { QuestLog, type Giver } from './game/quests';
+import { QuestLog, type Giver, type QuestEvent } from './game/quests';
 import { MATERIALS, wallPlan, nextWallCell, builtCount, type WallCell } from './game/build';
 import { runPlacement } from './ui/placement';
 import { currentUser, loadCloudSave, pushCloudSave, submitRun } from './net/account';
@@ -27,7 +28,7 @@ import { showAccount } from './ui/account';
 import { showLeaderboard } from './ui/leaderboard';
 import { BASE, DIFF_MULT, points as taskPoints, stars as taskStars } from './game/scoring';
 
-type Mode = 'chop' | 'mine' | 'plant' | 'water' | 'harvest' | 'tree' | 'craft' | 'build' | 'idle';
+type Mode = 'chop' | 'mine' | 'pick' | 'plant' | 'water' | 'harvest' | 'tree' | 'craft' | 'build' | 'idle';
 type FarmMode = 'plant' | 'water' | 'harvest';
 const isFarm = (m: Mode): m is FarmMode => m === 'plant' || m === 'water' || m === 'harvest';
 const ACTIVITY = (m: Mode): Activity => (m === 'craft' || m === 'build' ? 'craft' : 'gather');
@@ -170,12 +171,13 @@ function startGame(env: Env, setup: RunSetup, save: SaveData | null, intro = '')
   grid.blocked.add(grid.key(camp.x, camp.z)); // campfire
 
   // Camp characters (original): guide, smith, farmer. They stand around the fire.
-  const NPC_LOOK: Record<Giver, { color: string; look: { shirt: number; pants: number; hair: number; skin?: number }; dx: number; dz: number }> = {
+  const NPC_LOOK: Record<'Wren' | 'Brannoc' | 'Pip', { color: string; look: { shirt: number; pants: number; hair: number; skin?: number }; dx: number; dz: number }> = {
     Wren: { color: '#7fd0ff', look: { shirt: 0x3b5ea8, pants: 0x2a2f45, hair: 0xd9d2c0 }, dx: -1, dz: -1 },
     Brannoc: { color: '#ffb36b', look: { shirt: 0x7a3b2a, pants: 0x3a3030, hair: 0x2a1d14, skin: 0xb98a63 }, dx: 1, dz: -1 },
     Pip: { color: '#b6f28a', look: { shirt: 0xd8b13a, pants: 0x4d6b2c, hair: 0xb5552a }, dx: -1, dz: 1 },
   };
-  const npcs = (Object.keys(NPC_LOOK) as Giver[]).map((g) => {
+  const voiceColor = (g: Giver) => (g === 'Guide Book' ? '#ffd08a' : NPC_LOOK[g].color);
+  const npcs = (Object.keys(NPC_LOOK) as ('Wren' | 'Brannoc' | 'Pip')[]).map((g) => {
     const c = NPC_LOOK[g];
     const n = new Player(scene, world, camp.x + c.dx + 0.5, camp.z + c.dz + 0.5, c.look);
     n.faceTo(camp.x + 0.5, camp.z + 0.5);
@@ -213,8 +215,8 @@ function startGame(env: Env, setup: RunSetup, save: SaveData | null, intro = '')
       if (RECIPES[recipeIdx].atFire || !tools.has('bench')) walkTo(campSpots, camp.x + 0.5, camp.z + 0.5);
       else at(bench);
     } else if (mode === 'idle') {
-      const n = npcs[(['Wren', 'Brannoc', 'Pip'] as Giver[]).indexOf(idleFace)];
-      walkTo(campSpots, n.root.position.x, n.root.position.z);
+      const n = area === 'meadow' ? npcs[(['Wren', 'Brannoc', 'Pip'] as Giver[]).indexOf(idleFace)] : undefined;
+      walkTo(campSpots, n ? n.root.position.x : camp.x + 0.5, n ? n.root.position.z : camp.z + 0.5);
     } else if (target) at(target);
     else walkTo(campSpots, camp.x + 0.5, camp.z + 0.5);
     player.setTool(fighting() ? (tools.has('sword') ? 'blade' : 'none') : mode === 'mine' ? 'pick' : 'none');
@@ -245,23 +247,37 @@ function startGame(env: Env, setup: RunSetup, save: SaveData | null, intro = '')
   skill.maxTier = maxTier;
   skill.locked = learning;
   if (skill.tier > maxTier) skill.tier = maxTier;
-  const inv: Record<string, number> = { wood: 0, stone: 0, torch: 0, seeds: 0, treeseed: 0, sunroot: 0, ...(save?.inventory ?? {}) };
+  const inv: Record<string, number> = { wood: 0, stone: 0, torch: 0, seeds: 0, treeseed: 0, sunroot: 0, elderwood: 0, berries: 0, ...(save?.inventory ?? {}) };
   const farm = new Farm(scene, world, camp.x, camp.z, save?.farm);
   const nursery = new Nursery(scene, world, save?.saplings);
+  // ---- Areas ----
+  let area: AreaId = (save?.area as AreaId) ?? 'meadow';
+  const unlocked = new Set<AreaId>((save?.areas as AreaId[]) ?? ['meadow']);
+  const areaEdits: Record<string, [number, Block][]> = { ...(save?.areaEdits ?? {}) };
+  const berries = new BerryDots(scene);
   const bench = { x: camp.x + 2, z: camp.z }; // workbench spot
   const quests = new QuestLog(save?.quests);
+  quests.stateNow = () => questState();
   quests.ready = () => !tut && !cycle.isNight && frozen === 0 && !paused && !menuOpen && !midWord(); // daylight, never mid-word
   {
     const emit = quests.emit.bind(quests);
     quests.emit = (e, n = 1, d) => { evt[e] = (evt[e] ?? 0) + n; if (!tut) emit(e, n, d); };
   }
+  /** Creatures still to come from tonight (or the next night) through the end of night 4. */
+  const creaturesToNight4 = () => {
+    let total = 0;
+    const first = cycle.isNight && nightOver ? cycle.day + 1 : cycle.day;
+    for (let d = Math.max(2, first); d <= Math.max(4, first); d++) total += nightPlan(d).n;
+    return total;
+  };
   const questState = () => ({
+    creaturesToNight4: creaturesToNight4(),
     tools, wallBuilt: builtCount(world, plan), isNight: cycle.isNight, nightInS: cycle.isNight ? 0 : cycle.phaseLeftS,
     seeds: inv.seeds, plots: farm.plots.length, thirsty: farm.plots.filter((p) => !p.watered && p.stage < 3).length, ripe: farm.ripeCount,
   });
   // Every quest line is a freeze you confirm with Enter; intros then stay pinned as the current job.
   quests.onSay = (who, text, kind) => {
-    announce(who, text).then(() => { if (kind === 'intro' && quests.started && !quests.current?.noPin) hud.task(`${who}:`, text, NPC_LOOK[who].color); });
+    announce(who, text).then(() => { if (kind === 'intro' && quests.started && !quests.current?.noPin) hud.task(`${who}:`, text, voiceColor(who)); });
   };
   quests.onGift = (rw) => {
     for (const [k, n] of Object.entries(rw)) inv[k] = (inv[k] ?? 0) + n;
@@ -275,6 +291,8 @@ function startGame(env: Env, setup: RunSetup, save: SaveData | null, intro = '')
   };
   let guiding = false;
   quests.onBegin = (q) => {
+    if (q.unlock && !unlocked.has(q.unlock as AreaId)) unlockArea(q.unlock as AreaId);
+    if (q.giveTool && !tools.has(q.giveTool)) { tools.add(q.giveTool); hud.toast('📖 You got the Guide Book!', 5000, true); persist(); }
     if (!q.guide || guiding || !guidesOn) return;
     guiding = true;
     // Let the character finish their line, then freeze and show the big TAB key.
@@ -282,7 +300,7 @@ function startGame(env: Env, setup: RunSetup, save: SaveData | null, intro = '')
       // Wait until the guided action can actually be done (e.g. something is ripe), and it is daytime for farm/gather.
       const item = q.guide![q.guide!.length - 1].item ?? '';
       const [m, arg] = item.split(':');
-      const ready = () => !cycle.isNight || m === 'craft' || m === 'build'
+      const ready = () => m === 'travel' ? !cycle.isNight && frozen === 0 && !menuOpen : !cycle.isNight || m === 'craft' || m === 'build'
         ? (m === 'craft' ? !blockedFor('craft', Math.max(0, RECIPES.findIndex((rc) => rc.id === arg)))
           : m === 'build' ? !blockedFor('build', recipeIdx, Math.max(0, MATERIALS.findIndex((mt) => mt.id === arg)))
           : m ? !blockedFor(m as Mode) : true) && frozen === 0 && !menuOpen
@@ -304,11 +322,11 @@ function startGame(env: Env, setup: RunSetup, save: SaveData | null, intro = '')
     // Live instruction for quests that depend on the situation (e.g. farming).
     const q = quests.current;
     const text = q?.remind && frozen === 0 && !cycle.isNight ? q.remind(st) : '';
-    if (text && text !== lastRemind) { lastRemind = text; hud.task(`${q!.giver}:`, text, NPC_LOOK[q!.giver].color); }
+    if (text && text !== lastRemind) { lastRemind = text; hud.task(`${q!.giver}:`, text, voiceColor(q!.giver)); }
     // Sticky-note reminders (after the tutorial).
     const notes: { id: string; text: string; n: number }[] = [];
     if (!tut) {
-      const standing = world.trees.filter((t) => topOf(t, Block.Log) >= 0).length;
+      const standing = world.trees.filter((t) => topOf(t, world.gen.log) >= 0).length;
       if (inv.wood <= 5) notes.push({ id: 'wood', n: -inv.wood, text: `🪵 Low on wood (${inv.wood}). Chop some trees!` });
       if (tools.has('pickaxe') && inv.stone <= 3) notes.push({ id: 'stone', n: -inv.stone, text: `🪨 Low on stone (${inv.stone}). Mine some rocks!` });
       if (farm.ripeCount) notes.push({ id: 'ripe', n: farm.ripeCount, text: `🧺 ${farm.ripeCount} Sunroot ripe. Harvest it!` });
@@ -386,15 +404,15 @@ function startGame(env: Env, setup: RunSetup, save: SaveData | null, intro = '')
   let spawnTimer = 0;
   let spawnGap = 0;
 
-  const blockFor = (m: Mode) => (m === 'mine' ? Block.Stone : Block.Log);
-  const nodesFor = (m: Mode) => (m === 'mine' ? world.rocks : world.trees);
+  const blockFor = (m: Mode) => (m === 'mine' ? Block.Stone : m === 'pick' ? Block.Leaves : world.gen.log);
+  const nodesFor = (m: Mode) => (m === 'mine' ? world.rocks : m === 'pick' ? world.bushes : world.trees);
   const combatWord = () => promptFor('combat', skill.tier, skill.weakKeys());
   // Night plan per monster difficulty. Night k=1 is the first real night (Day 2); everything ramps gently.
-  type NightPlan = { n: number; group: [number, number]; phrase: number; hp: { gloomling: number; bramblback: number }; brambleShare: number };
+  type NightPlan = { n: number; group: [number, number]; phrase: number; hp: Record<MobKind, number>; brambleShare: number };
   function nightPlan(day: number): NightPlan {
     const k = Math.max(1, day - 1);
     const P = (n: number, group: [number, number], phrase: number, g: number, b: number, share: number): NightPlan =>
-      ({ n: Math.min(30, n), group, phrase, hp: { gloomling: g, bramblback: b }, brambleShare: share });
+      ({ n: Math.min(30, n), group, phrase, hp: { gloomling: g, bramblback: b, thornsprite: g }, brambleShare: share });
     switch (difficulty) {
       case 'beginner': return P(3 + (k - 1), [1, 1], 1, 1, 2, k >= 2 ? 0.25 : 0);
       case 'intermediate': return P(4 + 2 * (k - 1), k >= 2 ? [1, 2] : [1, 1], 1, 1, 3, k >= 2 ? 0.33 : 0.2);
@@ -434,7 +452,8 @@ function startGame(env: Env, setup: RunSetup, save: SaveData | null, intro = '')
 
   function persist(force = false): void {
     const data: SaveData = {
-      version: 1, typingMode: setup.typingMode, learnStage: setup.learnStage, tutorialDone, skipGuides, seenLevelUp, lessons: [...lessons], runId, keystrokes, seed: env.seed, difficulty, lettersOnly, edits: [...world.edits], inventory: inv, tools: [...tools],
+      area, areas: [...unlocked], areaEdits: { ...areaEdits, [area]: [...world.edits] },
+      version: 1, typingMode: setup.typingMode, learnStage: setup.learnStage, tutorialDone, skipGuides, seenLevelUp, lessons: [...lessons], runId, keystrokes, seed: env.seed, difficulty, lettersOnly, edits: area === 'meadow' ? [...world.edits] : (areaEdits.meadow ?? save?.edits ?? []), inventory: inv, tools: [...tools],
       activeMs: clock.activeMs, points: totalPoints, starsEarned, tasks, skill: skill.toJSON(), savedAt: Date.now(), day: cycle.day, dayT: cycle.t, hp, farm: farm.plots, saplings: nursery.saplings, quests: quests.toJSON(),
     };
     writeSave(data);
@@ -450,6 +469,8 @@ function startGame(env: Env, setup: RunSetup, save: SaveData | null, intro = '')
   /** Why an action can't run right now (null = ready). Also used for menu items. */
   function blockedFor(m: Mode, ri = recipeIdx, mi = matIdx): string | null {
     if (m === 'idle') return 'Back at the fire.';
+    if (area !== 'meadow' && (isFarm(m) || m === 'tree')) return 'Farming happens at the Meadow Camp (Camp tab → Travel).';
+    if (m === 'pick') return nightActive() ? NIGHT_BLOCK : nearest('pick') ? null : 'No berry bushes here. They grow in the Whispering Forest.';
     if (m === 'craft') {
       if (RECIPES[ri].heal && hp >= MAX_HP) return 'Your health is already full.';
       return whyNot(RECIPES[ri], inv, tools);
@@ -473,14 +494,14 @@ function startGame(env: Env, setup: RunSetup, save: SaveData | null, intro = '')
   function nearestStump(): Tree | null {
     const from = player.cell;
     const d = (t: Tree) => (t.x - from.x) ** 2 + (t.z - from.z) ** 2;
-    const list = world.trees.filter((t) => topOf(t, Block.Log) < 0 && !nursery.has(t.x, t.z)).sort((a, c) => d(a) - d(c));
+    const list = world.trees.filter((t) => topOf(t, world.gen.log) < 0 && !nursery.has(t.x, t.z)).sort((a, c) => d(a) - d(c));
     for (const t of list.slice(0, 10)) if (grid.find(from, sides(t.x, t.z))) return t;
     return null;
   }
 
   /** Arrow keys / WASD: pick another tree or rock in that screen direction. */
   function retarget(dir: 'f' | 'b' | 'l' | 'r'): void {
-    if (mode !== 'chop' && mode !== 'mine') return;
+    if (mode !== 'chop' && mode !== 'mine' && mode !== 'pick') return;
     const fwd = new THREE.Vector3();
     camera.getWorldDirection(fwd);
     fwd.y = 0; fwd.normalize();
@@ -508,14 +529,14 @@ function startGame(env: Env, setup: RunSetup, save: SaveData | null, intro = '')
     buildCell = mode === 'build' ? nextWallCell(world, plan) : null;
     farmTask = isFarm(mode) ? farm.nextFor(mode, inv.seeds) : null;
     stump = mode === 'tree' ? nearestStump() : null;
-    target = mode !== 'chop' && mode !== 'mine' ? null
+    target = mode !== 'chop' && mode !== 'mine' && mode !== 'pick' ? null
       : target && nodesFor(mode).includes(target) && topOf(target, blockFor(mode)) >= 0 ? target : nearest(mode);
     const words = mode === 'craft' ? RECIPES[recipeIdx].words : mode === 'build' ? 2 : 3;
     session = blocked() ? new TypingSession('') : new TypingSession(promptFor(ACTIVITY(mode), skill.tier, skill.weakKeys(), session.target, words));
     marker.visible = arrow.visible = false;
     if (!blocked()) {
       let spot: { x: number; y: number; z: number; top: number } | null = null;
-      if (target) spot = { x: target.x, z: target.z, y: topOf(target, blockFor(mode)), top: target.base + target.height + (mode === 'chop' ? 1.5 : 0.5) };
+      if (target) spot = { x: target.x, z: target.z, y: topOf(target, blockFor(mode)), top: target.base + target.height + (mode === 'chop' ? 1.5 : mode === 'pick' ? 1 : 0.5) };
       else {
         const c = buildCell ?? farmTask?.plot ?? stump ?? (mode === 'craft' && tools.has('bench') && !RECIPES[recipeIdx].atFire ? bench : null);
         if (c) { const y = world.heightAt(c.x, c.z) + 1; spot = { x: c.x, z: c.z, y, top: y + 2 }; }
@@ -576,7 +597,7 @@ function startGame(env: Env, setup: RunSetup, save: SaveData | null, intro = '')
         for (let i = 0; i < 2; i++) if (world.get(c.x, y + i, c.z) === Block.Air) world.edit(c.x, y + i, c.z, b);
         fx.burst(new THREE.Vector3(c.x + 0.5, y + 1, c.z + 0.5), mat.id === 'stone' ? 0x9aa0a5 : 0xa77d4c, 14);
         env.rebuild();
-        quests.emit('build');
+        quests.emit('build', 1, mat.id);
         notice = c.gate ? 'Gate built! You can walk through it; creatures can’t.' : '';
       }
       persist();
@@ -599,11 +620,13 @@ function startGame(env: Env, setup: RunSetup, save: SaveData | null, intro = '')
       notice = r.heal ? `Ate roast Sunroot: +${r.heal} HP` : `Crafted ${r.name}!`;
     } else if (target) {
       const ty = topOf(target, blockFor(mode));
-      fx.burst(new THREE.Vector3(target.x + 0.5, ty + 0.5, target.z + 0.5), mode === 'chop' ? 0x6b4a2b : 0x8b9095, 12);
+      fx.burst(new THREE.Vector3(target.x + 0.5, ty + 0.5, target.z + 0.5), mode === 'chop' ? 0x6b4a2b : mode === 'pick' ? 0xd6304a : 0x8b9095, 12);
       world.edit(target.x, ty, target.z, Block.Air);
-      const gained = momentum >= 3 ? 2 : 1; // momentum bonus
-      inv[mode === 'chop' ? 'wood' : 'stone'] += gained;
-      quests.emit(mode === 'chop' ? 'wood' : 'stone', gained);
+      const gained = (momentum >= 3 ? 2 : 1) * (mode === 'pick' ? 2 : 1); // momentum bonus; bushes give 2
+      const res = mode === 'chop' ? AREAS[area].wood : mode === 'pick' ? 'berries' : 'stone';
+      inv[res] = (inv[res] ?? 0) + gained;
+      quests.emit(res as QuestEvent, gained);
+      if (mode === 'pick') berries.build(world);
       if (mode === 'chop' && topOf(target, Block.Log) < 0) {
         const top = target.base + target.height - 1;
         fx.burst(new THREE.Vector3(target.x + 0.5, top + 0.5, target.z + 0.5), 0x4b8f3f, 24);
@@ -612,7 +635,7 @@ function startGame(env: Env, setup: RunSetup, save: SaveData | null, intro = '')
         quests.emit('fell');
         setTimeout(() => { notice = `The tree fell and dropped ${found} tree seed${found > 1 ? 's' : ''}!`; render(); }, 0);
         for (let dy = -2; dy <= 1; dy++) for (let dx = -2; dx <= 2; dx++) for (let dz = -2; dz <= 2; dz++) {
-          if (world.get(target.x + dx, top + dy, target.z + dz) === Block.Leaves) world.edit(target.x + dx, top + dy, target.z + dz, Block.Air);
+          if (world.get(target.x + dx, top + dy, target.z + dz) === world.gen.leaves) world.edit(target.x + dx, top + dy, target.z + dz, Block.Air);
         }
       }
       env.rebuild();
@@ -625,7 +648,8 @@ function startGame(env: Env, setup: RunSetup, save: SaveData | null, intro = '')
     tonight = nightPlan(cycle.day);
     const n = tonight.n;
     const brambles = Math.floor(n * tonight.brambleShare);
-    toSpawn = Array.from({ length: n }, (_, i) => (i < brambles ? 'bramblback' : 'gloomling') as MobKind)
+    const thorns = unlocked.has('forest') ? Math.floor((n - brambles) * 0.35) : 0;
+    toSpawn = Array.from({ length: n }, (_, i) => (i < brambles ? 'bramblback' : i < brambles + thorns ? 'thornsprite' : 'gloomling') as MobKind)
       .sort(() => Math.random() - 0.5);
     const avgGroup = (tonight.group[0] + tonight.group[1]) / 2;
     spawnGap = (NIGHT_MS * 0.6) / Math.ceil(n / avgGroup) / 1000;
@@ -706,14 +730,14 @@ function startGame(env: Env, setup: RunSetup, save: SaveData | null, intro = '')
     const shown = fighting() ? (mobs.locked?.session ?? session) : session;
     // First quest: a big key cap shows the next letter to type.
     const coach = tutCoach && (fighting() ? !!mobs.locked : player.arrived && !blocked());
-    const ACTION_ICON: Record<Mode, string> = { idle: '🔥', chop: '🪓', mine: '⛏️', plant: '🌱', water: '💧', harvest: '🧺', tree: '🌳', craft: '🔨', build: '🧱' };
+    const ACTION_ICON: Record<Mode, string> = { pick: '🫐', idle: '🔥', chop: '🪓', mine: '⛏️', plant: '🌱', water: '💧', harvest: '🧺', tree: '🌳', craft: '🔨', build: '🧱' };
     const chip = fighting() ? '⚔️ Fight' : `${ACTION_ICON[mode]} ${actionName()}`;
     const hint = idleHint();
     hud.showSession(shown, hint || label(), skill.tier <= 1, !fighting() && !player.arrived, coach, chip);
     hud.setWpm(skill.wpm);
-    hud.setDay(`<b>Day ${cycle.day}</b> · ${cycle.isNight ? '🌙 Night' : '☀️ Day'} <span class="phase ${tutClockHl ? 'hl' : ''}">${tut ? '⏸' : `${cycle.phaseLeftS}s`}</span>`
+    hud.setDay(`${AREAS[area].icon} <b>Day ${cycle.day}</b> · ${cycle.isNight ? '🌙 Night' : '☀️ Day'} <span class="phase ${tutClockHl ? 'hl' : ''}">${tut ? '⏸' : `${cycle.phaseLeftS}s`}</span>`
       + (cycle.isNight ? ` · ⚔️ ${kills} · left ${mobs.alive.length + toSpawn.length}` : ''));
-    const TOOL_ICON: Record<string, string> = { bench: '🧰', pickaxe: '⛏️', sword: '🗡️' };
+    const TOOL_ICON: Record<string, string> = { bench: '🧰', pickaxe: '⛏️', sword: '🗡️', book: '📖' };
     hud.setVitals({
       hp, max: MAX_HP, momentum,
       items: [
@@ -722,9 +746,10 @@ function startGame(env: Env, setup: RunSetup, save: SaveData | null, intro = '')
         { icon: '🍠', name: 'Sunroot', n: inv.sunroot },
         { icon: '🌱', name: 'Sunroot seeds', n: inv.seeds },
         { icon: '🌰', name: 'Tree seeds', n: inv.treeseed },
+        ...(unlocked.has('forest') ? [{ icon: '🌲', name: 'Elderwood', n: inv.elderwood }, { icon: '🫐', name: 'Berries', n: inv.berries }] : []),
         { icon: '🔥', name: 'Torches', n: inv.torch },
       ],
-      tools: [...tools].map((t) => ({ icon: TOOL_ICON[t] ?? '🔧', name: RECIPES.find((rc) => rc.id === t)?.name ?? t })),
+      tools: [...tools].map((t) => ({ icon: TOOL_ICON[t] ?? '🔧', name: t === 'book' ? 'Guide Book' : RECIPES.find((rc) => rc.id === t)?.name ?? t })),
     });
     // On-screen keyboard: after 3 slips on a letter, or 10 s without typing while a word is waiting.
     const typeable = fighting() ? !!mobs.locked : player.arrived && !blocked() && !!session.target;
@@ -737,7 +762,7 @@ function startGame(env: Env, setup: RunSetup, save: SaveData | null, intro = '')
   function idleHint(): string {
     if (tut || fighting() || idleMs < 10_000) return '';
     if (mode !== 'idle' && !blocked()) return '';
-    const standing = world.trees.filter((t) => topOf(t, Block.Log) >= 0).length;
+    const standing = world.trees.filter((t) => topOf(t, world.gen.log) >= 0).length;
     if (inv.wood < 10 && standing) return '💡 Idea: you are low on wood. Tab → Gather → Chop wood.';
     if (tools.has('pickaxe') && inv.stone < 10) return '💡 Idea: you are low on stone. Tab → Gather → Mine stone.';
     if (farm.ripeCount) return '💡 Idea: something is ripe! Tab → Farm → Harvest.';
@@ -748,7 +773,7 @@ function startGame(env: Env, setup: RunSetup, save: SaveData | null, intro = '')
     return '💡 Idea: open your menu (Tab) and pick something to do.';
   }
 
-  const ACTION_NAME: Record<Mode, string> = { idle: 'At the fire', chop: 'Chop wood', mine: 'Mine stone', plant: 'Plant Sunroot', water: 'Water crops',
+  const ACTION_NAME: Record<Mode, string> = { pick: 'Pick berries', idle: 'At the fire', chop: 'Chop wood', mine: 'Mine stone', plant: 'Plant Sunroot', water: 'Water crops',
     harvest: 'Harvest Sunroot', tree: 'Plant tree seed', craft: 'Craft', build: 'Build' };
   function actionName(): string {
     if (mode === 'craft') return `Craft ${RECIPES[recipeIdx].name}`;
@@ -766,8 +791,8 @@ function startGame(env: Env, setup: RunSetup, save: SaveData | null, intro = '')
       { id: 'craft:roast', icon: '🍠', label: 'Roast Sunroot (+35 HP)', detail: `Eat at the fire to heal (${inv.sunroot} Sunroot).`, why: blockedFor('craft', roast),
         attn: hp < MAX_HP && !blockedFor('craft', roast), current: !fighting() && mode === 'craft' && recipeIdx === roast },
     ] });
-    const ICON: Record<string, string> = { chop: '🪓', mine: '⛏️', plant: '🌱', water: '💧', harvest: '🧺', tree: '🌳' };
-    const standing = world.trees.filter((t) => topOf(t, Block.Log) >= 0).length;
+    const ICON: Record<string, string> = { pick: '🫐', chop: '🪓', mine: '⛏️', plant: '🌱', water: '💧', harvest: '🧺', tree: '🌳' };
+    const standing = world.trees.filter((t) => topOf(t, world.gen.log) >= 0).length;
     const ATTN: Partial<Record<Mode, boolean>> = {
       plant: inv.seeds > 0 && !!farm.nextFor('plant', inv.seeds),
       water: !!farm.nextFor('water', 0),
@@ -781,6 +806,7 @@ function startGame(env: Env, setup: RunSetup, save: SaveData | null, intro = '')
     if (!nightActive()) tabs.push({ name: 'Gather', icon: '🪓', items: [
       g('chop', 'Walk to a tree and type to chop. +1 wood per word.'),
       g('mine', 'Walk to a rock and type to mine. +1 stone per word.'),
+      ...(unlocked.has('forest') ? [g('pick', 'Walk to a berry bush and type to pick. +2 berries.')] : []),
     ] });
     if (!nightActive()) tabs.push({ name: 'Farm', icon: '🌱', items: [
       g('plant', `Till a plot by the fire and plant a Sunroot seed (${inv.seeds} left).`),
@@ -797,7 +823,11 @@ function startGame(env: Env, setup: RunSetup, save: SaveData | null, intro = '')
       attn: wallTodo && !blockedFor('build', recipeIdx, i),
     })) });
     if (!nightActive()) tabs.push({ name: 'Camp', icon: '🔥', items: [
-      { id: 'idle', icon: '🔥', label: 'Go back to the campfire', detail: 'Stand by the fire with Wren, Brannoc and Pip.', current: cur('idle') },
+      { id: 'idle', icon: '🔥', label: area === 'meadow' ? 'Go back to the campfire' : 'Wait at the waystone', detail: area === 'meadow' ? 'Stand by the fire with Wren, Brannoc and Pip.' : 'The middle of this area.', current: cur('idle') },
+      ...AREA_ORDER.filter((a) => unlocked.has(a) && a !== area).map((a) => ({
+        id: `travel:${a}`, icon: AREAS[a].icon, label: `Travel to ${AREAS[a].name}`, detail: AREAS[a].blurb,
+        why: cycle.isNight ? 'Not at night.' : null, attn: quests.current?.id === 'forest' && a === 'forest',
+      })),
     ] });
     return tabs;
   }
@@ -815,6 +845,7 @@ function startGame(env: Env, setup: RunSetup, save: SaveData | null, intro = '')
     syncClock();
     if (!choice) return;
     quests.emit('menu');
+    if (choice.startsWith('travel:')) { await enterArea(choice.slice(7) as AreaId, true); return; }
     if (choice === 'fight') nightCraft = false;
     else {
       const [m, arg] = choice.split(':');
@@ -965,6 +996,12 @@ function startGame(env: Env, setup: RunSetup, save: SaveData | null, intro = '')
       return;
     }
     if (paused) return;
+    if (import.meta.env.DEV && e.key === 'F4') { // dev only: unlock the forest and go there
+      e.preventDefault();
+      if (!unlocked.has('forest')) unlockArea('forest');
+      enterArea(area === 'forest' ? 'meadow' : 'forest', true);
+      return;
+    }
     if (import.meta.env.DEV && e.key === 'F2') { // dev only: jump to dusk
       e.preventDefault();
       cycle.t = Math.max(cycle.t, 180_000 - 16_000);
@@ -1002,7 +1039,7 @@ function startGame(env: Env, setup: RunSetup, save: SaveData | null, intro = '')
         fx.burst(mob.group.position.clone().add(new THREE.Vector3(0, 0.6, 0)), mob.kind === 'gloomling' ? 0x6a4f9a : 0x6b7a3c, 10);
         player.swing(1);
         score(BASE.hit, st);
-        if (mobs.hit(mob, dmg, () => mobWord(mob.kind))) { kills++; quests.emit('kill'); if (!tut && quests.idx > 0 && Math.random() < 0.1) { inv.seeds++; hud.toast('🌱 The creature dropped a Sunroot seed!', 6000); } if (!tut) totalPoints += Math.round(BASE[mob.kind] * DIFF_MULT[difficulty] * (skill.assist ? 0.75 : 1)); }
+        if (mobs.hit(mob, dmg, () => mobWord(mob.kind))) { kills++; quests.emit('kill', 1, mob.kind); if (!tut && quests.idx > 0 && Math.random() < 0.1) { inv.seeds++; hud.toast('🌱 The creature dropped a Sunroot seed!', 6000); } if (!tut) totalPoints += Math.round(BASE[mob.kind] * DIFF_MULT[difficulty] * (skill.assist ? 0.75 : 1)); }
       } else if (result === 'correct') player.swing(0.4);
       placePlayer();
       render();
@@ -1030,6 +1067,8 @@ function startGame(env: Env, setup: RunSetup, save: SaveData | null, intro = '')
   if (cycle.isNight) startNight();
   newSession();
   if (!tut) questTick();
+  if (area !== 'meadow') { const a = area; area = 'meadow'; areaEdits.meadow = [...world.edits]; enterArea(a, false); }
+  berries.build(world);
   if (tut) setTimeout(() => runTutorial(), 800);
   else if (!save) setTimeout(() => quests.start(), 1200);
   cycle.apply({ scene, sun, hemi, fire });
@@ -1040,7 +1079,7 @@ function startGame(env: Env, setup: RunSetup, save: SaveData | null, intro = '')
   const count = (e: string) => evt[e] ?? 0;
   async function talk(who: Giver, text: string): Promise<void> { await announce(who, text); }
   function job(who: Giver, text: string, log = text): void {
-    hud.task(`${who}:`, text, NPC_LOOK[who].color);
+    hud.task(`${who}:`, text, voiceColor(who));
     hud.setQuest(`📜 ${log}`);
   }
   async function backToFire(who: Giver): Promise<void> {
@@ -1250,6 +1289,58 @@ function startGame(env: Env, setup: RunSetup, save: SaveData | null, intro = '')
     finishTutorial();
   }
 
+  /** Learning mode: the meadow's step plus one step per extra unlocked area. */
+  function areaTier(): TierId { return cap(stage.meadow + (unlocked.size - 1)); }
+
+  function unlockArea(a: AreaId): void {
+    unlocked.add(a);
+    if (learning && !tut && areaTier() > skill.tier) {
+      skill.tier = areaTier();
+      announce('Wren', `⬆️ Typing difficulty increased! New area, new keys: ${TIERS[skill.tier].name}.`);
+    }
+    persist();
+  }
+
+  const fadeEl = document.createElement('div');
+  fadeEl.className = 'fade';
+  hudRoot.appendChild(fadeEl);
+  /** Swap the world to another area (its own map and saved changes). */
+  async function enterArea(to: AreaId, fade = true): Promise<void> {
+    if (to === area) return;
+    if (fade) { fadeEl.classList.add('on'); await sleep(450); }
+    areaEdits[area] = [...world.edits];
+    area = to;
+    const A = AREAS[to];
+    world.generate(env.seed + A.seedOffset, A.gen);
+    world.applyEdits(areaEdits[to] ?? (to === 'meadow' ? save?.edits ?? [] : []));
+    env.rebuild();
+    env.grass.build(world);
+    berries.build(world);
+    const home = to === 'meadow';
+    // Every area has its own camp at the center: campfire, plus a workbench once you own one.
+    camp.y = world.heightAt(camp.x, camp.z) + 1;
+    fireGroup.position.y = camp.y;
+    if (tools.has('bench')) {
+      const by = world.heightAt(bench.x, bench.z) + 1;
+      if (world.get(bench.x, by, bench.z) !== Block.Bench) { world.edit(bench.x, by, bench.z, Block.Bench); env.rebuild(); }
+    }
+    for (const n of npcs) n.root.visible = home;
+    farm.setVisible(home);
+    nursery.setVisible(home);
+    (scene.fog as THREE.Fog).near = world.sx * A.fog[0];
+    (scene.fog as THREE.Fog).far = world.sx * A.fog[1];
+    const spot = grid.nearestStandable(camp.x + 2, camp.z + 1, 4) ?? { x: camp.x + 2, z: camp.z + 1 };
+    player.teleport(spot.x + 0.5, spot.z + 0.5);
+    target = null; stump = null; goalKey = '';
+    mode = 'idle';
+    quests.emit('travel', 1, to);
+    newSession();
+    persist();
+    if (fade) { await sleep(150); fadeEl.classList.remove('on'); }
+    hud.toast(`${A.icon} ${A.name}`, 3000, true);
+    mobs.clearAll();
+  }
+
   /** A big arrow at the screen edge pointing toward a world spot (tutorial). Pass null to hide. */
   const edgeEl = document.createElement('div');
   edgeEl.className = 'edgearrow';
@@ -1273,7 +1364,7 @@ function startGame(env: Env, setup: RunSetup, save: SaveData | null, intro = '')
     dialogChain = dialogChain.then(async () => {
       await waitFor(() => !paused && !menuOpen && !midWord());
       frozen++; syncClock();
-      await hud.dialog(`${who}:`, text, NPC_LOOK[who].color);
+      await hud.dialog(`${who}:`, text, voiceColor(who));
       frozen--; syncClock();
     });
     return dialogChain;
@@ -1290,8 +1381,8 @@ function startGame(env: Env, setup: RunSetup, save: SaveData | null, intro = '')
     syncClock();
     newSession();
     persist(true);
-    if (learning && cap(stage.meadow) > skill.tier) {
-      skill.tier = cap(stage.meadow);
+    if (learning && areaTier() > skill.tier) {
+      skill.tier = areaTier();
       announce('Wren', `⬆️ Typing difficulty increased! In the meadow you will practice: ${TIERS[skill.tier].name}.`);
     }
     quests.start();
@@ -1401,14 +1492,14 @@ function startGame(env: Env, setup: RunSetup, save: SaveData | null, intro = '')
       } else mobs.update(0, t, camera, 0);
     } else if (activeMs > 0) {
       farm.grow(activeMs);
-      for (const sp of nursery.grow(activeMs)) {
+      for (const sp of area === 'meadow' ? nursery.grow(activeMs) : []) { // saplings live at camp
         const t = world.trees.find((q) => q.x === sp.x && q.z === sp.z);
         if (t) { world.regrow(t); env.rebuild(); goalKey = ''; }
       }
       if (cycle.advance(activeMs)) startNight();
       if (!cycle.isNight && cycle.phaseLeftS <= 30 && warned30 !== cycle.day) {
         warned30 = cycle.day;
-        hud.toast('🌙 Only 30 seconds until nightfall! Get back to camp soon.', 6000);
+        hud.toast('🌙 Only 30 seconds until nightfall! Get back to your camp soon.', 6000);
       }
       if (wasNight && !cycle.isNight) { if (!nightOver) endNight(); nightOver = false; }
       const dt = activeMs / 1000;

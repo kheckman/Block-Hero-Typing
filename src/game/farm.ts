@@ -89,6 +89,8 @@ export class Farm {
 
   get ripeCount() { return this.plots.filter((p) => p.stage >= RIPE).length; }
 
+  setVisible(v: boolean): void { for (const g of this.meshes.values()) g.visible = v; }
+
   private sync(p: Plot, remove = false): void {
     const k = this.key(p.x, p.z);
     let g = this.meshes.get(k);
@@ -128,6 +130,7 @@ export class Nursery {
     for (const s of saved ?? []) { this.saplings.push({ ...s }); this.sync(s); }
   }
   has(x: number, z: number) { return this.saplings.some((s) => s.x === x && s.z === z); }
+  setVisible(v: boolean): void { for (const g of this.meshes.values()) g.visible = v; }
 
   plant(x: number, z: number): void {
     const s = { x, z, stage: 0, growMs: 0 };

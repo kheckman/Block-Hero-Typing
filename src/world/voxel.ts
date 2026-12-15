@@ -3,10 +3,12 @@
 
 import * as THREE from 'three';
 
-export const enum Block { Air = 0, Grass, Dirt, Stone, Log, Leaves, Sand, Plank, Brick, Door, Farmland, Bench }
+export const enum Block { Air = 0, Grass, Dirt, Stone, Log, Leaves, Sand, Plank, Brick, Door, Farmland, Bench, ElderLog, ElderLeaves, ElderWall }
 
 /** Player-built wall blocks: not ground, block creatures. Door lets the player through. */
-export const isBuilt = (b: Block) => b === Block.Plank || b === Block.Brick || b === Block.Door;
+export const isBuilt = (b: Block) => b === Block.Plank || b === Block.Brick || b === Block.Door || b === Block.ElderWall;
+/** Trunks and leaves of any tree type (not ground, not walkable). */
+export const isTreePart = (b: Block) => b === Block.Log || b === Block.Leaves || b === Block.ElderLog || b === Block.ElderLeaves;
 
 import { Tile, tileUV } from './textures';
 
@@ -23,6 +25,9 @@ const TILES: Record<number, { top: Tile; side: Tile; bottom: Tile }> = {
   [Block.Door]: { top: Tile.Plank, side: Tile.Door, bottom: Tile.Plank },
   [Block.Farmland]: { top: Tile.Farmland, side: Tile.Dirt, bottom: Tile.Dirt },
   [Block.Bench]: { top: Tile.BenchTop, side: Tile.BenchSide, bottom: Tile.Plank },
+  [Block.ElderLog]: { top: Tile.LogTop, side: Tile.ElderBark, bottom: Tile.LogTop },
+  [Block.ElderLeaves]: { top: Tile.ElderLeaves, side: Tile.ElderLeaves, bottom: Tile.ElderLeaves },
+  [Block.ElderWall]: { top: Tile.LogTop, side: Tile.ElderBark, bottom: Tile.LogTop },
 };
 
 // [normal, 4 corners (CCW from outside)]
@@ -57,6 +62,15 @@ export const CLEARING_R = 8;
 /** Camp ground is perfectly flat within this Chebyshev radius (wall ring is 4). */
 export const FLAT_R = 5;
 
+/** Per-area world shape. */
+export interface GenParams {
+  treeChance: number; treeH: [number, number]; treeGap: number;
+  rockChance: number; bushChance: number;
+  log: Block; leaves: Block;
+  hills: number; // terrain height range
+}
+export const MEADOW_GEN: GenParams = { treeChance: 0.018, treeH: [5, 6], treeGap: 4, rockChance: 0.012, bushChance: 0, log: Block.Log, leaves: Block.Leaves, hills: 8 };
+
 export interface Tree { x: number; z: number; base: number; height: number }
 
 export class VoxelWorld {
@@ -64,6 +78,8 @@ export class VoxelWorld {
   private data: Uint8Array;
   readonly trees: Tree[] = [];
   readonly rocks: Tree[] = [];
+  readonly bushes: Tree[] = [];
+  gen: GenParams = MEADOW_GEN;
   readonly edits = new Map<number, Block>();
 
   constructor(sx = 64, sy = 32, sz = 64) {
@@ -94,22 +110,24 @@ export class VoxelWorld {
   heightAt(x: number, z: number): number {
     for (let y = this.sy - 1; y >= 0; y--) {
       const b = this.get(x, y, z);
-      if (b !== Block.Air && b !== Block.Leaves && b !== Block.Log && b !== Block.Bench && !isBuilt(b)) return y;
+      if (b !== Block.Air && !isTreePart(b) && b !== Block.Bench && !isBuilt(b)) return y;
     }
     return 0;
   }
 
-  generate(seed = 1): void {
+  generate(seed = 1, gen: GenParams = MEADOW_GEN): void {
+    this.gen = gen;
     this.data.fill(0);
     this.trees.length = 0;
     this.rocks.length = 0;
+    this.bushes.length = 0;
     this.edits.clear();
     const cx = Math.floor(this.sx / 2), cz = Math.floor(this.sz / 2);
-    const rawH = (x: number, z: number) => Math.floor(6 + (valueNoise(x / 16, z / 16, seed) * 0.7 + valueNoise(x / 6, z / 6, seed + 7) * 0.3) * 8);
+    const rawH = (x: number, z: number) => Math.floor(6 + (valueNoise(x / 16, z / 16, seed) * 0.7 + valueNoise(x / 6, z / 6, seed + 7) * 0.3) * gen.hills);
     const campH = Math.max(9, rawH(cx, cz)); // above the beach line
     for (let x = 0; x < this.sx; x++) {
       for (let z = 0; z < this.sz; z++) {
-        // Camp clearing: flat out to one block past the wall (Chebyshev 5), then at most 1 block per ring.
+        // Center clearing (camp / arrival spot): flat out to FLAT_R, then at most 1 block per ring.
         const d = Math.max(Math.abs(x - cx), Math.abs(z - cz));
         let h = rawH(x, z);
         if (d <= FLAT_R) h = campH;
@@ -124,22 +142,37 @@ export class VoxelWorld {
     }
     for (let x = 3; x < this.sx - 3; x++) {
       for (let z = 3; z < this.sz - 3; z++) {
-        if (hash3(x, 1, z, seed) > 0.018) continue;
-        if (Math.hypot(x - this.sx / 2, z - this.sz / 2) < CLEARING_R) continue; // open camp clearing
+        if (hash3(x, 1, z, seed) > gen.treeChance) continue;
+        if (Math.hypot(x - this.sx / 2, z - this.sz / 2) < CLEARING_R) continue; // open clearing
         const base = this.heightAt(x, z);
         if (this.get(x, base, z) !== Block.Grass) continue;
-        if (this.trees.some((t) => Math.abs(t.x - x) < 4 && Math.abs(t.z - z) < 4)) continue;
-        const height = 5 + Math.floor(hash3(x, 2, z, seed) * 2);
+        if (this.trees.some((t) => Math.abs(t.x - x) < gen.treeGap && Math.abs(t.z - z) < gen.treeGap)) continue;
+        const height = gen.treeH[0] + Math.floor(hash3(x, 2, z, seed) * (gen.treeH[1] - gen.treeH[0] + 1));
         this.plantTree(x, base + 1, z, height);
         this.trees.push({ x, z, base: base + 1, height });
       }
     }
     this.placeRocks(seed);
+    this.placeBushes(seed);
+  }
+
+  /** Berry bushes: single leaf blocks on the ground (forest). */
+  private placeBushes(seed: number): void {
+    if (!this.gen.bushChance) return;
+    for (let x = 2; x < this.sx - 2; x++) for (let z = 2; z < this.sz - 2; z++) {
+      if (hash3(x, 9, z, seed) > this.gen.bushChance) continue;
+      if (Math.hypot(x - this.sx / 2, z - this.sz / 2) < CLEARING_R - 2) continue;
+      const base = this.heightAt(x, z);
+      if (this.get(x, base, z) !== Block.Grass || this.get(x, base + 1, z) !== Block.Air) continue;
+      if ([...this.trees, ...this.rocks, ...this.bushes].some((t) => Math.abs(t.x - x) < 2 && Math.abs(t.z - z) < 2)) continue;
+      this.set(x, base + 1, z, Block.Leaves);
+      this.bushes.push({ x, z, base: base + 1, height: 1 });
+    }
   }
 
   private placeRocks(seed: number): void {
     for (let x = 2; x < this.sx - 2; x++) for (let z = 2; z < this.sz - 2; z++) {
-      if (hash3(x, 5, z, seed) > 0.012) continue;
+      if (hash3(x, 5, z, seed) > this.gen.rockChance) continue;
       if (Math.hypot(x - this.sx / 2, z - this.sz / 2) < CLEARING_R) continue;
       const base = this.heightAt(x, z);
       if (this.get(x, base, z) !== Block.Grass || this.get(x, base + 1, z) !== Block.Air) continue;
@@ -159,10 +192,10 @@ export class VoxelWorld {
       const r = dy >= 0 ? 1 : 2;
       for (let dx = -r; dx <= r; dx++) for (let dz = -r; dz <= r; dz++) {
         if (Math.abs(dx) === r && Math.abs(dz) === r && hash3(x + dx, top + dy, z + dz, 3) < 0.5) continue;
-        if (this.get(x + dx, top + dy, z + dz) === Block.Air) this.set(x + dx, top + dy, z + dz, Block.Leaves);
+        if (this.get(x + dx, top + dy, z + dz) === Block.Air) this.set(x + dx, top + dy, z + dz, this.gen.leaves);
       }
     }
-    for (let i = 0; i < h; i++) this.set(x, y + i, z, Block.Log);
+    for (let i = 0; i < h; i++) this.set(x, y + i, z, this.gen.log);
   }
 
   private solid(x: number, y: number, z: number): number {

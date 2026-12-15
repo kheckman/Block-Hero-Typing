@@ -46,6 +46,10 @@ export interface SaveData {
   difficulty: Difficulty;
   typingMode?: 'learn' | 'adaptive';
   learnStage?: number;
+  /** Area the player is in, unlocked areas, and saved changes for areas other than the Meadow. */
+  area?: string;
+  areas?: string[];
+  areaEdits?: Record<string, [number, Block][]>;
   /** Letters & Punctuation Only: no numbers or symbols beyond ? . , " ' ! : ; — fixed per run, shown on leaderboards. */
   lettersOnly?: boolean;
   edits: [number, Block][];
@@ -58,7 +62,7 @@ export interface SaveData {
   day?: number;
   dayT?: number;
   hp?: number;
-  quests?: { idx: number; progress: number };
+  quests?: { idx: number; progress: number; n?: number };
   saplings?: { x: number; z: number; stage: number; growMs: number }[];
   farm?: { x: number; z: number; stage: number; watered: boolean; growMs: number }[];
   skill: ReturnType<SkillModel['toJSON']>;

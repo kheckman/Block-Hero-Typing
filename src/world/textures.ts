@@ -2,7 +2,7 @@
 // 16×16 pixel tiles in a 4×2 atlas, sampled with nearest filtering for a crisp voxel look.
 import * as THREE from 'three';
 
-export const enum Tile { GrassTop, GrassSide, Dirt, Stone, LogSide, LogTop, Leaves, Sand, Plank, Brick, Door, Farmland, BenchTop, BenchSide }
+export const enum Tile { GrassTop, GrassSide, Dirt, Stone, LogSide, LogTop, Leaves, Sand, Plank, Brick, Door, Farmland, BenchTop, BenchSide, ElderBark, ElderLeaves }
 const COLS = 4, ROWS = 4, PX = 16;
 
 function rng(seed: number) {
@@ -59,6 +59,11 @@ const PAINTERS: Record<Tile, Painter> = {
     if (y >= 6 && y <= 8 && x > 4 && x < 11) return '#8b9095'; // hanging saw
     return y < 6 ? '#6b4a2b' : '#2a1d12';
   },
+  [Tile.ElderBark]: (x, _y, r) => {
+    const groove = x % 3 === 0 || (x % 5 === 2 && r() < 0.4);
+    return groove ? '#1f1712' : pick(['#3b2c22', '#433226', '#35281f'], r);
+  },
+  [Tile.ElderLeaves]: (_x, _y, r) => (r() < 0.14 ? '#122b1c' : pick(['#1f4a32', '#245238', '#1b4029', '#2a5a3c'], r)),
   [Tile.Farmland]: (x, _y, r) => (x % 4 === 0 ? '#3e2a1a' : pick(['#5a3d26', '#634329', '#523822'], r)),
   [Tile.Door]: (x, y, r) => {
     if (x < 2 || x > 13 || y < 2 || y > 13) return '#4a321d';
@@ -71,7 +76,7 @@ export function createAtlas(): THREE.CanvasTexture {
   const c = document.createElement('canvas');
   c.width = COLS * PX; c.height = ROWS * PX;
   const g = c.getContext('2d')!;
-  for (let t = 0; t <= Tile.BenchSide; t++) {
+  for (let t = 0; t <= Tile.ElderLeaves; t++) {
     const r = rng(1000 + t * 77);
     const ox = (t % COLS) * PX, oy = Math.floor(t / COLS) * PX;
     for (let y = 0; y < PX; y++) for (let x = 0; x < PX; x++) {

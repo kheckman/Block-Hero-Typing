@@ -75,6 +75,12 @@ export class Player {
 
   get arrived(): boolean { return this.path.length === 0 && this.goal.distanceTo(this.pos) < 0.1; }
 
+  /** Jump straight to a spot (travel between areas). */
+  teleport(x: number, z: number): void {
+    this.pos.set(x, z); this.goal.set(x, z); this.path = [];
+    this.root.position.set(x, 0, z); // y snaps to the ground next update
+  }
+
   /** Turn to face a point without moving. */
   faceTo(fx: number, fz: number): void { this.face.set(fx, fz); }
 
