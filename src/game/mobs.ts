@@ -29,6 +29,7 @@ export interface Mob {
   noTarget?: boolean; // tutorial: can't be typed at
   frozen?: boolean;   // tutorial: stands still
   ghost?: boolean;    // tutorial: walks through walls
+  reach?: number;     // attack distance from the fire (default 2.2)
   stuckT?: number; bestD?: number; clawing?: boolean;
 }
 
@@ -221,7 +222,8 @@ export class MobManager {
         continue;
       }
       const d = this.distToCamp(m);
-      if (d > 2.2 && !m.frozen) {
+      const reach = m.reach ?? 2.2;
+      if (d > reach && !m.frozen) {
         // Unstick: if a creature made no progress for 3 s (and isn't clawing a wall), sidestep.
         m.stuckT = (m.stuckT ?? 0) + dt;
         if (m.bestD === undefined || d < m.bestD - 0.2) { m.bestD = d; m.stuckT = 0; }
@@ -231,7 +233,7 @@ export class MobManager {
           m.z += ((this.camp.x - m.x) / d) * side * 1.2;
           m.stuckT = 0; m.bestD = undefined;
         }
-        const step = Math.min(m.speed * dt, d - 2.2);
+        const step = Math.min(m.speed * dt, d - reach);
         let nx = m.x + ((this.camp.x - m.x) / d) * step, nz = m.z + ((this.camp.z - m.z) / d) * step;
         if (m.kind === 'thornsprite' && d > 4) { // zigzag sideways while closing in
           const w = Math.sin(t / 260 + m.x) * step * 1.4;

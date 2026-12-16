@@ -8,7 +8,7 @@ export interface WallMaterial { id: 'timber' | 'stone' | 'elder'; name: string; 
 export const MATERIALS: WallMaterial[] = [
   { id: 'timber', name: 'Timber Wall', block: Block.Plank, cost: { wood: 2 }, hp: 2 },
   { id: 'stone', name: 'Stone Wall', block: Block.Brick, cost: { stone: 2 }, hp: 5 },
-  { id: 'elder', name: 'Elderwood Wall', block: Block.ElderWall, cost: { elderwood: 2 }, hp: 4 },
+  { id: 'elder', name: 'Elderwood Wall', block: Block.ElderWall, cost: { wood: 3 }, hp: 4 },
 ];
 
 export const WALL_HP: Partial<Record<Block, number>> = { [Block.Plank]: 2, [Block.Brick]: 5, [Block.Door]: 3, [Block.ElderWall]: 4 };

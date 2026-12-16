@@ -1,0 +1,19 @@
+{
+  "skill": "How do you type?",
+  "learn": "Just learning. We will start with the home row.",
+  "assess": "Take a skill test. Type for one minute, and we will pick your level.",
+  "master": "Master typer. The hardest words, right from the start.",
+  "sentences": "Sentences only. No numbers or symbols.",
+  "monsters": "How tough should the monsters be?",
+  "gentle": "Gentle. A few easy monsters.",
+  "normal": "Normal. A fair fight.",
+  "hard": "Hard. More monsters, and tougher ones.",
+  "fierce": "Fierce! Lots and lots of monsters!",
+  "ready": "Ready to play?",
+  "tutorial": "Start the tutorial. We will show you how to play.",
+  "skip": "Skip the tutorial. I already know how to play.",
+  "camera": "Pick your camera.",
+  "still": "Still camera. You see your whole camp, and it zooms in when you work.",
+  "follow": "Follow camera. The camera stays right behind your hero.",
+  "pov": "Hero's eyes. See the world just like your hero. Coming soon!"
+}

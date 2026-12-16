@@ -2,7 +2,7 @@
 // Guided mode: big floating key caps show the one key to press next; other keys are ignored.
 import { esc } from './modal';
 
-export interface MenuItem { id: string; label: string; detail: string; icon?: string; why?: string | null; current?: boolean; attn?: boolean }
+export interface MenuItem { id: string; label: string; detail: string; icon?: string; why?: string | null; current?: boolean; attn?: boolean; need?: string }
 export interface MenuTab { name: string; icon?: string; items: MenuItem[]; note?: string }
 /** A guide waypoint: reach this tab (and item, if given). The last waypoint is confirmed with Enter. */
 export interface GuideStep { tab: string; item?: string; say?: string }
@@ -83,6 +83,7 @@ export function openActionMenu(root: HTMLElement, tabs: MenuTab[], startTab: num
       else {
         const it = tabs[t].items[i];
         if (!it) return;
+        if (it.why && !n && it.need) return close(`need:${it.need}`); // the NPC explains what's missing
         if (it.why && !n) { flash = `Can't do that yet: ${it.why}`; draw(); return; }
         return close(it.id);
       }

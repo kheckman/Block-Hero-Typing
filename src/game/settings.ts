@@ -1,18 +1,25 @@
 // Player settings, stored on this device.
+export type CamMode = 'still' | 'follow' | 'pov';
 export interface Settings {
   autoTarget: boolean;   // lock onto the nearest creature between words
-  cameraFollow: boolean; // gently turn the camera toward the current target
-  followPlayer: boolean; // keep the camera centered on the character (3rd person)
+  cameraFollow: boolean; // follow camera: turn toward the creature you are fighting
+  camMode: CamMode;      // still overview (zooms in on actions) / 3rd-person follow / hero's eyes (not built yet)
   camTightness: number;  // 1 (loose, lazy turns) .. 10 (tight, snappy)
   menuPauses: boolean;   // Tab menu pauses the game
   promptMiddle: boolean; // words to type near the middle of the screen (else at the bottom)
 }
 
 const KEY = 'bht.settings.v3';
-const DEFAULTS: Settings = { autoTarget: true, cameraFollow: false, followPlayer: false, camTightness: 1, menuPauses: true, promptMiddle: true };
+const DEFAULTS: Settings = { autoTarget: true, cameraFollow: false, camMode: 'still', camTightness: 1, menuPauses: true, promptMiddle: true };
 
 export function loadSettings(): Settings {
-  try { return { ...DEFAULTS, ...JSON.parse(localStorage.getItem(KEY) ?? '{}') }; } catch { return { ...DEFAULTS }; }
+  try {
+    const raw = JSON.parse(localStorage.getItem(KEY) ?? '{}') as Partial<Settings> & { followPlayer?: boolean };
+    if (!raw.camMode) raw.camMode = raw.followPlayer ? 'follow' : 'still'; // older saves
+    if (raw.camMode === 'pov') raw.camMode = 'still';                     // not built yet
+    delete raw.followPlayer;
+    return { ...DEFAULTS, ...raw };
+  } catch { return { ...DEFAULTS }; }
 }
 
 export function saveSettings(s: Settings): void {

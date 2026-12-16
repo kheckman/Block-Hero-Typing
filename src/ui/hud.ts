@@ -6,6 +6,18 @@ function esc(s: string): string {
   return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/ /g, '&nbsp;');
 }
 
+/** Slide an element to the middle of the screen (bigger), or back where it belongs. */
+export function spotlight(el: HTMLElement, on: boolean, scale = 2, yFrac = 0.5): void {
+  if (!on) { el.classList.remove('spot'); return; }
+  el.classList.remove('spot');
+  const r = el.getBoundingClientRect();
+  el.style.setProperty('--dx', `${window.innerWidth / 2 - (r.left + r.width / 2)}px`);
+  el.style.setProperty('--dy', `${window.innerHeight * yFrac - (r.top + r.height / 2)}px`);
+  el.style.setProperty('--sc', String(scale));
+  void el.offsetWidth;
+  el.classList.add('spot');
+}
+
 export class Hud {
   private prompt: HTMLDivElement;
   private label: HTMLDivElement;
@@ -96,6 +108,42 @@ export class Hud {
   }
 
   /** Big arrow pointing at the health bar (tutorial). */
+  /** Slide the health bar to the middle of the screen (it survives HUD redraws). */
+  spotHp(on: boolean): void {
+    const hpEl = this.vitals.querySelector<HTMLElement>('.hp');
+    if (!on || !hpEl) { this.vitals.classList.remove('hpspot'); return; }
+    const r = hpEl.getBoundingClientRect();
+    this.vitals.style.setProperty('--dx', `${window.innerWidth / 2 - (r.left + r.width / 2)}px`);
+    this.vitals.style.setProperty('--dy', `${window.innerHeight * 0.3 - (r.top + r.height / 2)}px`);
+    this.vitals.classList.add('hpspot');
+  }
+  /** Slide one hint note to the top middle, or (null) send it back. */
+  spotNote(id: string | null): void {
+    for (const [k, el] of this.noteEls) spotlight(el, k === id, 1.6, 0.22);
+  }
+  /** Big message in the middle of the screen that fades away. */
+  centerNote(text: string, ms = 3500): void {
+    const el = document.createElement('div');
+    el.className = 'centernote';
+    el.textContent = text;
+    this.toasts.parentElement!.appendChild(el);
+    setTimeout(() => el.classList.add('out'), ms - 700);
+    setTimeout(() => el.remove(), ms);
+  }
+  /** A card in the middle of the screen; resolves when ENTER (or the button) closes it. */
+  card(html: string): Promise<void> {
+    return new Promise((res) => {
+      const el = document.createElement('div');
+      el.className = 'daycard';
+      el.innerHTML = `<div class="daycardbox">${html}<button>OK <span class="keycap">ENTER</span> or <span class="keycap">TAB</span></button></div>`;
+      this.toasts.parentElement!.appendChild(el);
+      const done = () => { window.removeEventListener('keydown', key, true); el.remove(); res(); };
+      const key = (e: KeyboardEvent) => { e.preventDefault(); e.stopImmediatePropagation(); if (e.key === 'Enter' || e.key === 'Tab') done(); };
+      window.addEventListener('keydown', key, true);
+      el.querySelector('button')!.addEventListener('click', done);
+    });
+  }
+
   pointHp(on: boolean): void { (this.day.parentElement!.querySelector('.hppoint') as HTMLElement).hidden = !on; }
 
   /** Day / time pill at the top. */

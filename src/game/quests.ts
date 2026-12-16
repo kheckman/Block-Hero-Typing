@@ -33,7 +33,7 @@ export interface Quest {
 export const QUESTS: Quest[] = [
   { id: 'plant', guide: [{ tab: 'Farm', say: '🌱 Farm: grow food!' }, { tab: 'Farm', item: 'plant', say: '🌱 Plant' }], giver: 'Pip', title: 'Plant 3 Sunroot seeds', n: 3, event: 'plant',
     gift: { seeds: 3 },
-    intro: 'Hi, I am Pip! A creature dropped these Sunroot seeds. Let us plant them!',
+    intro: 'Hi, I am Pip! A creature dropped these Sunroot seeds. Let’s plant them!',
     outro: 'Yay! Little sprouts!' },
   { id: 'water', remind: (s) => (s.plots === 0 ? 'Plant some Sunroot first (Farm → Plant Sunroot).'
       : s.thirsty > 0 ? 'Water your thirsty crops (yellow leaves).'
@@ -53,18 +53,18 @@ export const QUESTS: Quest[] = [
       : s.ripe > 0 ? 'Your Sunroot is ripe! Harvest it (Farm → Harvest).'
       : s.thirsty > 0 ? 'Some crops are thirsty (yellow leaves). Water them (Farm → Water crops).'
       : 'Your Sunroot is growing. Keep it watered until the orange tops show.'), guide: [{ tab: 'Farm', item: 'harvest', say: '🧺 Harvest' }], giver: 'Pip', title: 'Harvest 3 Sunroot', n: 3, event: 'harvest',
-    intro: 'Your Sunroot is ripe! See the orange tops? Let us harvest it!',
+    intro: 'Your Sunroot is ripe! See the orange tops? Let’s harvest it!',
     outro: 'Roast them at the fire (Craft → Roast Sunroot) — they heal you right up!', reward: { seeds: 2 } },
   { id: 'hunt', giver: 'Wren', title: 'Defeat the night creatures', n: 15, event: 'kill',
     goal: (s) => Math.max(4, Math.min(15, Math.round(s.creaturesToNight4 * 0.85))), // done by the end of night 4
     noPin: true, intro: 'More monsters will be coming! Defeat them all!',
     outro: 'The meadow creatures fear the sound of your keys now. You are ready to explore! West of here lies the Whispering Forest, full of tall elderwood trees.' },
   { id: 'forest', giver: 'Wren', title: 'Travel to the Whispering Forest', n: 1, event: 'travel', detail: 'forest', unlock: 'forest',
-    guide: [{ tab: 'Camp', item: 'travel:forest', say: '🌲 Travel to the forest' }],
+    guide: [{ tab: 'Farm', item: 'travel:forest', say: '🌲 Travel to the forest' }],
     giveTool: 'book',
     intro: 'Take this Guide Book. It will tell you what to do wherever you go, just like we did here. Travel to the forest from the Camp tab. You will set up a new camp there.',
     outro: 'Welcome to the Whispering Forest! A campfire and workbench are ready. Creatures come here at night too, so build a wall.' },
-  { id: 'elder', giver: 'Guide Book', title: 'Chop 10 elderwood', n: 10, event: 'elderwood',
+  { id: 'elder', giver: 'Guide Book', title: 'Chop 10 wood', n: 10, event: 'wood',
     intro: 'Elderwood is dark and strong. Chop 10 elderwood.',
     outro: 'Elderwood makes a much stronger wall than timber.' },
   { id: 'berries', giver: 'Guide Book', title: 'Pick 6 berries', n: 6, event: 'berries',
@@ -79,7 +79,21 @@ export const QUESTS: Quest[] = [
     outro: 'The forest is calmer now. Deep below the eastern hills lie the Ember Caverns, and something old and winged sleeps beneath them. (Coming soon!)' },
 ];
 
-export interface QuestSave { idx: number; progress: number; n?: number }
+const byId = (id: string) => QUESTS.find((q) => q.id === id)!;
+/** Skipped the tutorial: start a normal Day 1 (no gifts), with the workbench and tools first; seeds come from the first creature. */
+export const SKIP_QUESTS: Quest[] = [
+  { id: 'bench', giver: 'Brannoc', title: 'Build a Workbench', n: 1, has: (s) => (s.tools.has('bench') ? 1 : 0),
+    guide: [{ tab: 'Craft', item: 'craft:bench', say: '🛠️ Workbench' }],
+    intro: 'Chop some wood, then build a Workbench by the fire. Tools are made there!', outro: 'A fine bench!' },
+  { id: 'pickaxe', giver: 'Brannoc', title: 'Craft a Pickaxe', n: 1, has: (s) => (s.tools.has('pickaxe') ? 1 : 0),
+    guide: [{ tab: 'Craft', item: 'craft:pickaxe', say: '⛏️ Pickaxe' }],
+    intro: 'Make a Pickaxe so you can mine stone.', outro: 'Now you can mine rocks!' },
+  byId('blade'), byId('wall'),
+  { ...byId('plant'), gift: undefined, when: (s) => s.seeds > 0, intro: 'A creature dropped some Sunroot seeds! Plant them by the fire.' },
+  ...QUESTS.filter((q) => !['plant', 'blade', 'wall'].includes(q.id)),
+];
+
+export interface QuestSave { idx: number; progress: number; n?: number; skip?: boolean }
 
 export class QuestLog {
   idx: number;
@@ -94,16 +108,18 @@ export class QuestLog {
   /** Quests only start/finish when this is true (e.g. not mid-fight). */
   ready: () => boolean = () => true;
 
-  constructor(saved?: QuestSave) {
+  readonly list: Quest[];
+  constructor(saved?: QuestSave, skipped = false) {
+    this.list = (saved ? !!saved.skip : skipped) ? SKIP_QUESTS : QUESTS; // older saves keep the original order
     this.idx = saved?.idx ?? 0;
     this.progress = saved?.progress ?? 0;
     // A loaded quest without a start condition is already under way.
-    this.started = !!saved && !QUESTS[this.idx]?.when;
+    this.started = !!saved && !this.list[this.idx]?.when;
     this.goalN = saved?.n ?? null;
   }
 
-  get current(): Quest | null { return QUESTS[this.idx] ?? null; }
-  get done(): boolean { return this.idx >= QUESTS.length; }
+  get current(): Quest | null { return this.list[this.idx] ?? null; }
+  get done(): boolean { return this.idx >= this.list.length; }
 
   start(): void { const q = this.current; if (q) this.begin(q); }
 
@@ -153,5 +169,5 @@ export class QuestLog {
     return `📜 ${q.title} <b>${q.status ? q.status(s) : `${p}/${n}`}</b> <small>· ${q.giver}</small>`;
   }
 
-  toJSON(): QuestSave { return { idx: this.idx, progress: this.progress, n: this.goalN ?? undefined }; }
+  toJSON(): QuestSave { return { idx: this.idx, progress: this.progress, n: this.goalN ?? undefined, skip: this.list === SKIP_QUESTS || undefined }; }
 }

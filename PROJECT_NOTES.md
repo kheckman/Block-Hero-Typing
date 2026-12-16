@@ -42,6 +42,20 @@ Short, living record of decisions, status and next steps. Update every session.
   - Roadmap (approved): 1 Meadow (home row) · 2 Whispering Forest (top row) · 3 Ember Caverns (bottom row) · 4 Frostpeak Ridge (capitals/punctuation) · 5 Sunken Shore (numbers) · 6 Ashlands (symbols) · 7 Dragon's Roost (all + boss, completion-time board).
   - [ ] Ember Caverns, creature routing, dragon boss. Phase 5: Tauri installer, signing, deploy. Phase 6: final audio/art.
 
+## Plan approved 2026-12-16 (build order)
+1. Setup screens for young readers (DONE, testing): Just Learning / Take a Skill Test / Master Typer, Sentences Only checkbox, 4 monster levels, Start/Skip Tutorial, Camera pop-up (Still / Follow / Hero's Eyes "coming soon") with game pictures. Other settings use defaults (still in Esc menu); the tutorial teaches the camera.
+2. Stacked inventory (Wood / Seeds / Food totals; hover or count change opens the breakdown).
+3. One-way travel (no returning to earlier areas); every camp has a farm with its own crop; seeds only from that area's monsters (first one guaranteed).
+4. Nights scale with demonstrated skill x chosen difficulty and days spent in the area. No yield bonus for speed.
+5. Knockback on every multi-hit monster. 6. Area boss as each area's final night. 7. Star shop (cosmetics only).
+- Also done (2026-12-16, round 2): To-do tab in the action menu (lines are shortcuts), farming moved into the Camp tab, only actions possible in the current area, crops wait to ripen until the harvest lesson can start, no-tutorial players get quest lines as quick messages (no freezes) plus chevrons on Workbench/Pickaxe/Blade, bigger creature arrows (old arrow was stuck top-left by a CSS animation), game starts at the fire.
+- Done with step 1 (2026-12-16 feedback): camera tutorial (big centered 🎥 button, then "Keep the camera like this?" Yes/No), still camera eases in/out over the shoulder (also when standing at the fire; wide camp-centered view at night; zooms out while the Tab menu is open), morning to-do checklist, 💧/🧺 icons over crops, hint coaching while building the wall, centered nightfall warning (first one needs ENTER), centered health-bar lesson, stone always 1, particles never pause, no code-like tier-5 text, "Let's" wording, tutorial creatures reach the fire from past the workbench, skip-tutorial starts a true Day 1 (bench/pickaxe quests first; the first creature drops 3 seeds).
+
+## Audio
+- Read-aloud voice: Kokoro TTS (Apache-2.0 weights, hexgrad/Kokoro-82M), voice af_heart, via kokoro-onnx (MIT). Clips are pre-generated (public/voice/*.mp3) from content/voice-lines.json with scripts/gen-voice.py; nothing of the model ships. Keep the Apache-2.0 credit in the game credits. Final audio, not a placeholder.
+- Still camera = fixed shots joined by short fades (motion-sickness choice by owner); close shot keeps still for nearby jobs.
+- Camera pictures: public/cams/{still,follow,pov}.jpg, captured in dev with F6 (vite.config.ts dev-only endpoint). The POV picture is a mock-up until that camera exists.
+
 ## Research
 - `docs/research/research-pack-1.md` (Gemini, unverified draft). Checks still owed before relying on:
   - Incompetech "$30/track" is cited to a code-signing page — wrong source; verify at incompetech.com.

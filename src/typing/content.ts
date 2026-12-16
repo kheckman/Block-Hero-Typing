@@ -48,6 +48,7 @@ export function promptFor(activity: Activity, tier: TierId, weakKeys: string[] =
     if (words <= 1) return promptFor('gather', tier, weakKeys, avoid);
     // Short sentence for small crafts, longer ones for big crafts.
     const maxWords = words * 2 + 1;
+    if (tier === 5) return symbolSentence(avoid); // never the raw code-like list
     const short = POOLS[tier].filter((x) => x.split(' ').length <= maxWords && x !== avoid);
     return short.length ? short[Math.floor(Math.random() * short.length)] : pickPrompt(tier, weakKeys, avoid);
   }
@@ -69,7 +70,7 @@ function singleWord(activity: Activity, tier: TierId): string {
   const opts: (() => string)[] = [() => w, () => capWord(w)];
   if (tier >= 3) opts.push(() => capWord(w), () => `${capWord(w)}!`);
   if (tier >= 4) opts.push(() => `${w} ${num()}`, () => `${capWord(w)} ${num()}`);
-  if (tier >= 5) opts.push(() => `[${w}]`, () => `(${capWord(w)})`, () => `#${w}`, () => `${w} & ${pick(ACTIVITY_WORDS[activity])}`);
+  if (tier >= 5) opts.push(() => `${capWord(w)} & ${pick(ACTIVITY_WORDS[activity])}`, () => `"${capWord(w)}!"`, () => `${num()}% ${w}`, () => `${capWord(w)} (${num()})`);
   return pick(opts)();
 }
 

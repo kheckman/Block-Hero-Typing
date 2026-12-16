@@ -1,11 +1,12 @@
-// Start screen: New Game (guided "Choose your experience" wizard, or a single settings page) / Continue.
-import { DIFFICULTIES, LEARN_STAGES, ADAPTIVE_STARTS, type Difficulty, type SaveData } from '../game/save';
-import { loadSettings, saveSettings, type Settings } from '../game/settings';
+// Start screen: New Game (three big picture screens a young reader can follow, with read-aloud) / Continue.
+import { DIFFICULTIES, type Difficulty, type SaveData } from '../game/save';
+import { loadSettings, saveSettings, type CamMode, type Settings } from '../game/settings';
 import type { TierId } from '../typing/adaptive';
+import { bindSpeak, hush, say, speakBtn, type VoiceId } from './voice';
 
 export interface RunSetup {
   difficulty: Difficulty;          // monster difficulty (leaderboards are grouped by this)
-  lettersOnly: boolean;
+  lettersOnly: boolean;            // "Sentences only": no numbers or symbols
   skipTutorial: boolean;
   typingMode: 'learn' | 'adaptive';
   learnStage: number;              // index into LEARN_STAGES
@@ -16,6 +17,18 @@ export type MenuChoice = { kind: 'continue' } | { kind: 'new'; setup: RunSetup }
 export interface MenuExtras { who: string | null; onAccount: () => void; onBoards: () => void }
 
 const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+type Skill = 'learn' | 'assess' | 'master';
+const KID_DIFF: Record<Difficulty, { v: VoiceId; text: string }> = {
+  beginner: { v: 'gentle', text: 'A few easy monsters' },
+  intermediate: { v: 'normal', text: 'A fair fight' },
+  advanced: { v: 'hard', text: 'Tougher monsters' },
+  expert: { v: 'fierce', text: 'Lots of monsters!' },
+};
+const CAMS: { id: CamMode; icon: string; label: string; text: string; v: VoiceId; soon?: boolean }[] = [
+  { id: 'still', icon: '🏕️', label: 'Still Camera', text: 'See your camp. Zooms in when you work.', v: 'still' },
+  { id: 'follow', icon: '🎥', label: 'Follow Character', text: 'The camera stays behind you.', v: 'follow' },
+  { id: 'pov', icon: '👀', label: "Hero's Eyes", text: 'See like your hero.', v: 'pov', soon: true },
+];
 
 export function showStartMenu(root: HTMLElement, save: SaveData | null, extras: MenuExtras): Promise<MenuChoice> {
   return new Promise((resolve) => {
@@ -23,12 +36,26 @@ export function showStartMenu(root: HTMLElement, save: SaveData | null, extras: 
     el.className = 'menu';
     root.appendChild(el);
     const st: Settings = loadSettings();
-    const setup: RunSetup = { difficulty: 'beginner', lettersOnly: false, skipTutorial: false, typingMode: 'learn', learnStage: 0, startTier: 2, placement: false };
-    const finish = (c: MenuChoice) => { saveSettings(st); window.removeEventListener('keydown', onKey); el.remove(); resolve(c); };
+    const setup: RunSetup = { difficulty: 'beginner', lettersOnly: false, skipTutorial: false, typingMode: 'learn', learnStage: 0, startTier: 0, placement: false };
+    let skill: Skill = 'learn';
+    const finish = (c: MenuChoice) => { hush(); saveSettings(st); window.removeEventListener('keydown', onKey); el.remove(); resolve(c); };
     let onEnter: (() => void) | null = null;
-    const onKey = (e: KeyboardEvent) => { if (!document.querySelector('.modal') && e.key === 'Enter' && onEnter) onEnter(); };
+    const onKey = (e: KeyboardEvent) => {
+      if (document.querySelector('.modal')) return;
+      // Arrow keys move between the big buttons; ENTER presses the one with the yellow ring.
+      if (e.key.startsWith('Arrow')) {
+        const pop = el.querySelector('.campop');
+        const btns = [...(pop ?? el).querySelectorAll<HTMLButtonElement>('button.kc:not([disabled]), button.go')];
+        if (!btns.length) return;
+        e.preventDefault();
+        const i = btns.indexOf(document.activeElement as HTMLButtonElement);
+        const d = e.key === 'ArrowRight' || e.key === 'ArrowDown' ? 1 : -1;
+        btns[(i + d + btns.length) % btns.length].focus();
+        return;
+      }
+      if (e.key === 'Enter' && onEnter && !(document.activeElement instanceof HTMLButtonElement)) onEnter();
+    };
     window.addEventListener('keydown', onKey);
-
     const bind = (sel: string, fn: (b: HTMLElement) => void) => el.querySelectorAll<HTMLElement>(sel).forEach((b) => b.addEventListener('click', () => fn(b)));
 
     // ---------- Title ----------
@@ -43,151 +70,85 @@ export function showStartMenu(root: HTMLElement, save: SaveData | null, extras: 
         ${save ? '<p class="warn">A new game replaces your current save.</p>' : ''}
         <div class="extras"><button class="ghost" data-x="acct">${extras.who ? 'Account: ' + esc(extras.who) : 'Log in / Create account (optional)'}</button><button class="ghost" data-x="boards">Leaderboards</button></div>
         <p class="note">${extras.who ? 'Progress saves on this device and online.' : 'Playing as a guest: progress saves on this device only.'}</p>`;
-      bind('[data-a=new]', () => wizard(0));
+      bind('[data-a=new]', () => step(0));
       bind('[data-a=cont]', () => finish({ kind: 'continue' }));
       bind('[data-x=acct]', () => extras.onAccount());
       bind('[data-x=boards]', () => extras.onBoards());
-      onEnter = save ? () => finish({ kind: 'continue' }) : () => wizard(0);
+      onEnter = save ? () => finish({ kind: 'continue' }) : () => step(0);
     };
 
-    // ---------- Wizard ----------
-    type Step = { id: string; when?: () => boolean; render: () => string; after?: () => void };
-    const card = (attr: string, icon: string, label: string, small: string, on: boolean, example = '') =>
-      `<button class="card ${on ? 'on' : ''}" ${attr}><span class="ci">${icon}</span><b>${esc(label)}</b><small>${esc(small)}</small>${example}</button>`;
-    const mini = (inner: string) => `<div class="mini">${inner}</div>`;
-    const steps: Step[] = [
-      { id: 'why', render: () => `<h2>What brings you here?</h2><div class="cards">
-          ${card('data-mode="learn"', '🌱', "I'm learning to type", 'The game teaches you, step by step. Each new area adds new keys.', setup.typingMode === 'learn')}
-          ${card('data-mode="adaptive"', '🎯', 'I can type. Challenge me!', 'Words get harder as you get faster and more accurate.', setup.typingMode === 'adaptive')}
-        </div>`,
-        after: () => bind('[data-mode]', (b) => { setup.typingMode = b.dataset.mode as RunSetup['typingMode']; next(); }) },
-      { id: 'stage', when: () => setup.typingMode === 'learn', render: () => `<h2>How much do you know already?</h2><div class="cards list">
-          ${LEARN_STAGES.map((s, i) => card(`data-stage="${i}"`, s.icon, s.label, s.blurb, setup.learnStage === i)).join('')}
-        </div>${lettersBox()}`,
-        after: () => { bindLetters(); bind('[data-stage]', (b) => { setup.learnStage = Number(b.dataset.stage); next(); }); } },
-      { id: 'start', when: () => setup.typingMode === 'adaptive', render: () => `<h2>Where should we start?</h2><div class="cards">
-          ${ADAPTIVE_STARTS.map((s) => card(`data-tier="${s.tier}"`, s.icon, s.label, s.blurb, !setup.placement && setup.startTier === s.tier)).join('')}
-          ${card('data-place="1"', '⏱️', 'Not sure? Test me', 'A 60-second check picks the level for you.', setup.placement)}
-        </div>${lettersBox()}`,
+    // ---------- Three picture screens ----------
+    const kc = (attr: string, icon: string, label: string, text: string, v: VoiceId, on: boolean, extra = '') =>
+      `<button class="kc ${on ? 'on' : ''}" ${attr}>${speakBtn(v)}<span class="ki">${icon}</span><b>${esc(label)}</b><small>${esc(text)}</small>${extra}</button>`;
+    const head = (text: string, v: VoiceId) => `<h2 class="kh">${esc(text)} ${speakBtn(v)}</h2>`;
+
+    const screens: { v: VoiceId; render: () => string; after: () => void }[] = [
+      { v: 'skill', render: () => `${head('How do you type?', 'skill')}<div class="kcards">
+          ${kc('data-skill="learn"', '🐣', 'Just Learning', 'Start with the home row.', 'learn', skill === 'learn')}
+          ${kc('data-skill="assess"', '📝', 'Take a Skill Test', 'Type for 1 minute. We pick your level.', 'assess', skill === 'assess')}
+          ${kc('data-skill="master"', '👑', 'Master Typer', 'The hardest words from the start.', 'master', skill === 'master')}
+        </div>
+        <label class="kcheck"><input type="checkbox" ${setup.lettersOnly ? 'checked' : ''}> ✏️ Sentences Only <small>No numbers or symbols</small> ${speakBtn('sentences')}</label>`,
         after: () => {
-          bindLetters();
-          bind('[data-tier]', (b) => { setup.startTier = Number(b.dataset.tier) as TierId; setup.placement = false; next(); });
-          bind('[data-place]', () => { setup.placement = true; next(); });
+          const c = el.querySelector<HTMLInputElement>('.kcheck input')!;
+          c.addEventListener('change', () => { setup.lettersOnly = c.checked; });
+          bind('[data-skill]', (b) => {
+            skill = b.dataset.skill as Skill;
+            setup.typingMode = skill === 'learn' ? 'learn' : 'adaptive';
+            setup.learnStage = 0;
+            setup.placement = skill === 'assess';
+            setup.startTier = (skill === 'master' ? 5 : 0) as TierId;
+            step(1);
+          });
         } },
-      { id: 'monsters', render: () => `<h2>How tough should the night creatures be?</h2><p class="sub">They start easy on every setting and get tougher night by night, so you have time to make a blade and build walls.</p><div class="cards">
-          ${DIFFICULTIES.map((d) => card(`data-diff="${d.id}"`, d.icon, d.label, d.blurb, setup.difficulty === d.id)).join('')}
+      { v: 'monsters', render: () => `${head('How tough are the monsters?', 'monsters')}<div class="kcards">
+          ${DIFFICULTIES.map((d) => kc(`data-diff="${d.id}"`, d.icon, d.label, KID_DIFF[d.id].text, KID_DIFF[d.id].v, setup.difficulty === d.id)).join('')}
         </div>`,
-        after: () => bind('[data-diff]', (b) => { setup.difficulty = b.dataset.diff as Difficulty; next(); }) },
-      { id: 'follow', render: () => `<h2>Camera</h2><div class="cards">
-          ${card('data-follow="1"', '🎥', 'Follow my character', 'The camera stays behind you. Scroll to zoom.', st.followPlayer, mini('<span class="mc">🧍</span><span class="mcam">🎥</span><i class="trail">← walks</i>'))}
-          ${card('data-follow="0"', '🖱️', 'Free camera', 'Drag with the mouse to look around. Scroll to zoom.', !st.followPlayer, mini('<span class="mc">🗺️</span><span class="drag">↻ drag</span>'))}
-        </div>`,
-        after: () => bind('[data-follow]', (b) => { st.followPlayer = b.dataset.follow === '1'; next(); }) },
-      { id: 'tight', when: () => st.followPlayer, render: () => `<h2>How closely should the camera follow?</h2>
-          <div class="tightdemo">${mini('<span class="orbit"><span class="mc">🧍</span></span><span class="mcam spin" style="--spd:' + (7 - st.camTightness * 0.55) + 's">🎥</span>')}</div>
-          <label class="slider">🐢 Smooth &amp; calm <input type="range" min="1" max="10" value="${st.camTightness}"> Snappy 🐇</label>
-          <p class="sub">Calm is easier on tummies. You can change this later in the pause menu (Esc).</p>
-          <button class="primary" data-a="ok">Next ▸</button>`,
+        after: () => bind('[data-diff]', (b) => { setup.difficulty = b.dataset.diff as Difficulty; step(2); }) },
+      { v: 'ready', render: () => {
+          const cam = CAMS.find((c) => c.id === st.camMode) ?? CAMS[0];
+          return `${head('Ready to play?', 'ready')}<div class="kcards">
+          ${kc('data-tut="1"', '📖', 'Start Tutorial', 'We show you how to play.', 'tutorial', !setup.skipTutorial)}
+          ${kc('data-tut="0"', '⏩', 'Skip Tutorial', 'I know how to play.', 'skip', setup.skipTutorial)}
+        </div>
+        <button class="go cambig" data-a="cam">${cam.icon} Camera: <b>${esc(cam.label)}</b> ▸</button>`;
+        },
         after: () => {
-          const r = el.querySelector<HTMLInputElement>('input[type=range]')!;
-          r.addEventListener('input', () => { st.camTightness = Number(r.value); (el.querySelector('.spin') as HTMLElement).style.setProperty('--spd', `${7 - st.camTightness * 0.55}s`); });
-          bind('[data-a=ok]', () => next());
-        } },
-      { id: 'auto', render: () => `<h2>Aiming at creatures</h2><div class="cards">
-          ${card('data-auto="1"', '🎯', 'Aim for me', 'Your target is always the closest creature. It never switches in the middle of a word.', st.autoTarget, mini('<span class="mob gold">👾<i>oak</i></span><span class="mob">👾<i>fir</i></span>'))}
-          ${card('data-auto="0"', '⌨️', 'I will choose', 'Type the first letter of a word to pick that creature.', !st.autoTarget, mini('<span class="mob">👾<i>oak</i></span><span class="mob">👾<i>fir</i></span>'))}
-        </div>`,
-        after: () => bind('[data-auto]', (b) => { st.autoTarget = b.dataset.auto === '1'; next(); }) },
-      { id: 'turn', render: () => `<h2>Turn toward the creature you are fighting?</h2><div class="cards">
-          ${card('data-turn="1"', '↪️', 'Yes, turn the camera', 'The view swings toward your target.', st.cameraFollow, mini('<span class="mcam">🎥</span><span class="arrow">➜</span><span class="mob gold">👾</span>'))}
-          ${card('data-turn="0"', '⏸️', 'No, keep it still', 'Less camera movement. Edge arrows still point to creatures.', !st.cameraFollow, mini('<span class="mcam">🎥</span><span class="mob">👾</span><span class="edge">➤</span>'))}
-        </div>`,
-        after: () => bind('[data-turn]', (b) => { st.cameraFollow = b.dataset.turn === '1'; next(); }) },
-      { id: 'words', render: () => `<h2>Where should the words to type go?</h2><div class="cards">
-          ${card('data-mid="1"', '🎯', 'Near the middle', 'Easy to see while you watch the action.', st.promptMiddle, '<div class="screen"><span class="w" style="top:58%">oak</span></div>')}
-          ${card('data-mid="0"', '⬇️', 'At the bottom', 'Out of the way of the world.', !st.promptMiddle, '<div class="screen"><span class="w" style="top:82%">oak</span></div>')}
-        </div>`,
-        after: () => bind('[data-mid]', (b) => { st.promptMiddle = b.dataset.mid === '1'; next(); }) },
-      { id: 'pause', render: () => `<h2>Should the action menu (Tab) pause the game?</h2><div class="cards">
-          ${card('data-mp="1"', '⏸️', 'Yes, pause it', 'Take your time choosing. Recommended.', st.menuPauses)}
-          ${card('data-mp="0"', '⏩', 'No, keep playing', 'Creatures keep coming while you choose.', !st.menuPauses)}
-        </div>`,
-        after: () => bind('[data-mp]', (b) => { st.menuPauses = b.dataset.mp === '1'; next(); }) },
-      { id: 'ready', render: () => `<h2>Ready for adventure!</h2>
-          <ul class="summary">
-            <li>⌨️ ${setup.typingMode === 'learn' ? `Learning: ${esc(LEARN_STAGES[setup.learnStage].label)}` : setup.placement ? 'Challenge me (placement check first)' : `Challenge me, starting at ${esc(ADAPTIVE_STARTS.find((s) => s.tier === setup.startTier)?.label ?? '')}`}${setup.lettersOnly ? ' · Letters &amp; Punctuation only' : ''}</li>
-            <li>👾 Creatures: ${esc(DIFFICULTIES.find((d) => d.id === setup.difficulty)!.label)}</li>
-            <li>🎥 ${st.followPlayer ? 'Follow camera' : 'Free camera'} · ${st.autoTarget ? 'auto-aim' : 'choose targets'} · words ${st.promptMiddle ? 'in the middle' : 'at the bottom'}</li>
-          </ul>
-          <label class="skip"><input type="checkbox" ${setup.skipTutorial ? 'checked' : ''}> Skip the tutorial (I already know how to play)</label>
-          <button class="primary huge" data-a="go">Start! ▸</button>`,
-        after: () => {
-          const sk = el.querySelector<HTMLInputElement>('.skip input')!;
-          sk.addEventListener('change', () => { setup.skipTutorial = sk.checked; });
-          bind('[data-a=go]', () => finish({ kind: 'new', setup }));
-          onEnter = () => finish({ kind: 'new', setup });
+          bind('[data-tut]', (b) => { setup.skipTutorial = b.dataset.tut === '0'; finish({ kind: 'new', setup }); });
+          bind('[data-a=cam]', () => cameraPop());
         } },
     ];
-    const lettersBox = () => `<label class="skip lo"><input type="checkbox" ${setup.lettersOnly ? 'checked' : ''}> Letters &amp; Punctuation only <small>(no numbers or symbols, shown on leaderboards)</small></label>`;
-    const bindLetters = () => { const c = el.querySelector<HTMLInputElement>('.lo input'); c?.addEventListener('change', () => { setup.lettersOnly = c.checked; }); };
 
     let at = 0;
-    const live = () => steps.filter((s) => !s.when || s.when());
-    const wizard = (i: number) => {
+    const step = (i: number) => {
       at = i;
-      const list = live();
-      const s = list[at];
+      const s = screens[at];
       onEnter = null;
-      el.innerHTML = `<div class="wiz">
-        <div class="wiztop"><button class="ghost" data-a="back">◀ Back</button>
-          <span class="dots">${list.map((_, k) => `<i class="${k === at ? 'on' : k < at ? 'done' : ''}"></i>`).join('')}</span>
-          <button class="ghost" data-a="settings">Just take me to settings ⚙️</button></div>
+      el.innerHTML = `<div class="wiz kid">
+        <div class="wiztop"><button class="ghost back" data-a="back">◀ Back</button>
+          <span class="dots">${screens.map((_, k) => `<i class="${k === at ? 'on' : k < at ? 'done' : ''}"></i>`).join('')}</span><span></span></div>
         ${s.render()}</div>`;
-      bind('[data-a=back]', () => (at === 0 ? title() : wizard(at - 1)));
-      bind('[data-a=settings]', () => settingsPage());
-      s.after?.();
+      bind('[data-a=back]', () => (at === 0 ? title() : step(at - 1)));
+      bindSpeak(el);
+      s.after();
+      (el.querySelector<HTMLButtonElement>('button.kc.on') ?? el.querySelector<HTMLButtonElement>('button.kc'))?.focus();
     };
-    const next = () => wizard(Math.min(at + 1, live().length - 1));
 
-    // ---------- Everything on one page ----------
-    const settingsPage = () => {
-      const opt = (v: string, label: string, on: boolean) => `<option value="${v}" ${on ? 'selected' : ''}>${esc(label)}</option>`;
-      el.innerHTML = `<div class="wiz settingspage">
-        <div class="wiztop"><button class="ghost" data-a="back">◀ Back</button><h2>Settings</h2><span></span></div>
-        <div class="sgrid">
-          <label>Typing<select data-s="typing">
-            ${LEARN_STAGES.map((s, i) => opt(`learn:${i}`, `Learning: ${s.label}`, setup.typingMode === 'learn' && setup.learnStage === i)).join('')}
-            ${ADAPTIVE_STARTS.map((s) => opt(`adapt:${s.tier}`, `Challenge me: start at ${s.label}`, setup.typingMode === 'adaptive' && !setup.placement && setup.startTier === s.tier)).join('')}
-            ${opt('place', 'Challenge me: placement check first', setup.typingMode === 'adaptive' && setup.placement)}
-          </select></label>
-          <label>Night creatures<select data-s="diff">${DIFFICULTIES.map((d) => opt(d.id, `${d.label}: ${d.blurb}`, setup.difficulty === d.id)).join('')}</select></label>
-          <label class="ck"><input type="checkbox" data-c="lettersOnly" ${setup.lettersOnly ? 'checked' : ''}> Letters &amp; Punctuation only</label>
-          <label class="ck"><input type="checkbox" data-c="followPlayer" ${st.followPlayer ? 'checked' : ''}> Camera follows my character</label>
-          <label>Follow tightness <input type="range" min="1" max="10" data-r="camTightness" value="${st.camTightness}"></label>
-          <label class="ck"><input type="checkbox" data-c="autoTarget" ${st.autoTarget ? 'checked' : ''}> Auto-aim at the closest creature</label>
-          <label class="ck"><input type="checkbox" data-c="cameraFollow" ${st.cameraFollow ? 'checked' : ''}> Turn the camera toward my target</label>
-          <label class="ck"><input type="checkbox" data-c="promptMiddle" ${st.promptMiddle ? 'checked' : ''}> Words to type near the middle of the screen</label>
-          <label class="ck"><input type="checkbox" data-c="menuPauses" ${st.menuPauses ? 'checked' : ''}> Action menu (Tab) pauses the game</label>
-          <label class="ck"><input type="checkbox" data-c="skipTutorial" ${setup.skipTutorial ? 'checked' : ''}> Skip the tutorial</label>
-        </div>
-        <button class="primary huge" data-a="go">Start! ▸</button></div>`;
-      el.querySelector<HTMLSelectElement>('[data-s=typing]')!.addEventListener('change', (e) => {
-        const v = (e.target as HTMLSelectElement).value;
-        if (v === 'place') { setup.typingMode = 'adaptive'; setup.placement = true; }
-        else if (v.startsWith('learn:')) { setup.typingMode = 'learn'; setup.learnStage = Number(v.slice(6)); }
-        else { setup.typingMode = 'adaptive'; setup.placement = false; setup.startTier = Number(v.slice(6)) as TierId; }
-      });
-      el.querySelector<HTMLSelectElement>('[data-s=diff]')!.addEventListener('change', (e) => { setup.difficulty = (e.target as HTMLSelectElement).value as Difficulty; });
-      el.querySelectorAll<HTMLInputElement>('[data-c]').forEach((c) => c.addEventListener('change', () => {
-        const k = c.dataset.c!;
-        if (k === 'lettersOnly' || k === 'skipTutorial') setup[k] = c.checked;
-        else (st as unknown as Record<string, boolean>)[k] = c.checked;
-      }));
-      const r = el.querySelector<HTMLInputElement>('[data-r]')!;
-      r.addEventListener('input', () => { st.camTightness = Number(r.value); });
-      bind('[data-a=back]', () => wizard(0));
-      bind('[data-a=go]', () => finish({ kind: 'new', setup }));
-      onEnter = () => finish({ kind: 'new', setup });
+    // ---------- Camera choice (a pop-up with a real game picture for each) ----------
+    const cameraPop = () => {
+      const pop = document.createElement('div');
+      pop.className = 'campop';
+      pop.innerHTML = `<div class="campanel">${head('Pick your camera', 'camera')}<div class="kcards">
+        ${CAMS.map((c) => kc(`data-cam="${c.id}" ${c.soon ? 'disabled' : ''}`, c.icon, c.label, c.text, c.v, st.camMode === c.id,
+          `<img class="shot" src="${import.meta.env.BASE_URL}cams/${c.id}.jpg" alt="" onerror="this.remove()">${c.soon ? '<i class="soon">Coming soon</i>' : ''}`)).join('')}
+        </div></div>`;
+      el.appendChild(pop);
+      bindSpeak(pop);
+      const close = () => { pop.remove(); step(2); };
+      pop.querySelectorAll<HTMLButtonElement>('[data-cam]').forEach((b) => b.addEventListener('click', () => { st.camMode = b.dataset.cam as CamMode; close(); }));
+      pop.addEventListener('click', (e) => { if (e.target === pop) close(); });
+      pop.querySelector<HTMLButtonElement>('button.kc.on')?.focus();
+      say('camera');
     };
 
     title();

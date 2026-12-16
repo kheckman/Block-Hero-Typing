@@ -9,6 +9,19 @@ export const RIPE = 3;
 export interface Plot { x: number; z: number; stage: number; watered: boolean; growMs: number }
 export type FarmTask = { plot: Plot | { x: number; z: number }; action: 'harvest' | 'water' | 'plant' };
 
+const iconTex = new Map<string, THREE.CanvasTexture>();
+function iconTexture(emoji: string): THREE.CanvasTexture {
+  let t = iconTex.get(emoji);
+  if (!t) {
+    const c = document.createElement('canvas'); c.width = c.height = 64;
+    const g = c.getContext('2d')!;
+    g.fillStyle = 'rgba(20,24,32,.85)'; g.beginPath(); g.arc(32, 32, 30, 0, Math.PI * 2); g.fill();
+    g.font = '40px serif'; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText(emoji, 32, 35);
+    t = new THREE.CanvasTexture(c); iconTex.set(emoji, t);
+  }
+  return t;
+}
+
 export class Farm {
   readonly plots: Plot[] = [];
   readonly cells: { x: number; z: number }[] = [];
@@ -79,17 +92,25 @@ export class Farm {
   }
 
   /** Grow watered crops by active play time. */
-  grow(dtMs: number): void {
+  grow(dtMs: number, holdRipe = false): void {
     for (const p of this.plots) {
       if (!p.watered || p.stage >= RIPE) continue;
       p.growMs += dtMs;
-      if (p.growMs >= GROW_MS) { p.stage++; p.growMs = 0; p.watered = false; this.sync(p); }
+      if (p.growMs >= GROW_MS) {
+        if (holdRipe && p.stage === RIPE - 1) { p.growMs = GROW_MS; continue; } // waits until the harvest lesson can start
+        p.stage++; p.growMs = 0; p.watered = false; this.sync(p);
+      }
     }
   }
 
   get ripeCount() { return this.plots.filter((p) => p.stage >= RIPE).length; }
 
   setVisible(v: boolean): void { for (const g of this.meshes.values()) g.visible = v; }
+
+  /** Bob the floating 💧 / 🧺 icons over crops that need something. */
+  animate(t: number): void {
+    for (const g of this.meshes.values()) { const n = g.getObjectByName('need'); if (n?.visible) n.position.y = 1.3 + Math.sin(t / 300 + g.position.x) * 0.12; }
+  }
 
   private sync(p: Plot, remove = false): void {
     const k = this.key(p.x, p.z);
@@ -107,12 +128,19 @@ export class Farm {
       const bulb = new THREE.Mesh(new THREE.BoxGeometry(0.34, 0.26, 0.34), new THREE.MeshLambertMaterial({ color: 0xf0a43a }));
       bulb.name = 'bulb'; bulb.position.y = 0.1;
       g.add(bulb);
+      const need = new THREE.Sprite(new THREE.SpriteMaterial({ map: iconTexture('💧'), depthTest: false }));
+      need.name = 'need'; need.scale.set(0.55, 0.55, 1); need.position.y = 1.3; need.renderOrder = 5;
+      g.add(need);
       g.position.set(p.x + 0.5, this.world.heightAt(p.x, p.z) + 1, p.z + 0.5);
       this.scene.add(g);
       this.meshes.set(k, g);
     }
     const s = 0.35 + Math.min(p.stage, RIPE) * 0.28;
-    g.children.forEach((c) => { if (c.name !== 'bulb') c.scale.set(1, s, 1); });
+    g.children.forEach((c) => { if (c.name !== 'bulb' && c.name !== 'need') c.scale.set(1, s, 1); });
+    const need = g.getObjectByName('need') as THREE.Sprite;
+    const ripe = p.stage >= RIPE, thirsty = !ripe && !p.watered;
+    need.visible = ripe || thirsty;
+    if (need.visible) need.material.map = iconTexture(ripe ? '🧺' : '💧');
     g.getObjectByName('bulb')!.visible = p.stage >= RIPE;
     const leaf = (g.children[0] as THREE.Mesh).material as THREE.MeshLambertMaterial;
     leaf.color.setHex(p.watered || p.stage >= RIPE ? 0x5fae4a : 0xa3a34a); // yellowish = thirsty

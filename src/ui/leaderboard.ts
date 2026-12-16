@@ -1,4 +1,4 @@
-// Leaderboards: points or completion time, per difficulty, filter All / Standard / Letters only.
+// Leaderboards: points or completion time, per difficulty, filter All / Standard / Sentences only.
 import { fetchBoard, online, type Board, type BoardFilter } from '../net/account';
 import { DIFFICULTIES, type Difficulty } from '../game/save';
 import { openModal, esc } from './modal';
@@ -18,7 +18,7 @@ export function showLeaderboard(root: HTMLElement, start: Difficulty = 'beginner
     <h2>Leaderboards</h2>
     <div class="tabs" data-g="board"><button data-v="points">Points</button><button data-v="time">Completion time</button></div>
     <div class="tabs" data-g="diff">${DIFFICULTIES.map((d) => `<button data-v="${d.id}">${d.label}</button>`).join('')}</div>
-    <div class="tabs" data-g="filter"><button data-v="all">All</button><button data-v="standard">Standard</button><button data-v="letters">Letters &amp; Punctuation</button></div>
+    <div class="tabs" data-g="filter"><button data-v="all">All</button><button data-v="standard">Standard</button><button data-v="letters">Sentences Only</button></div>
     <div class="board">Loading…</div>
     <p class="small">Only players who opted in are shown. Suspicious scores are hidden for review.</p>`);
   const out = m.el.querySelector<HTMLDivElement>('.board')!;
