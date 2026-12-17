@@ -326,3 +326,30 @@ body.prompt-mid .starpop { bottom:auto; top:calc(60% - 100px); }
 .pausebox label.hl { box-shadow:0 0 0 3px #ffd84a; border-radius:8px; padding:4px; }
 .pausebox label.hl::after { bottom:auto; top:50%; left:auto; right:-60px; content:'◀'; transform:translateY(-50%); animation-name:chevleft; }
 @keyframes chevleft { 0%,100% { transform:translate(0,-50%); } 50% { transform:translate(10px,-50%); } }
+/* Stacked inventory: hover (or a count change) opens the breakdown */
+.slot { position:relative; pointer-events:auto; }
+.slot .parts { position:absolute; left:calc(100% + 8px); top:50%; transform:translate(-8px,-50%); opacity:0; pointer-events:none; display:flex; gap:6px; transition:opacity .2s, transform .2s; }
+.slot.stack:hover .parts, .slot.open .parts { opacity:1; transform:translate(0,-50%); }
+.slot.stack::after { content:'▸'; position:absolute; right:-2px; bottom:-2px; font-size:11px; opacity:.6; }
+.part { background:rgba(18,22,30,.94); border:2px solid #ffd84a; border-radius:10px; padding:4px 10px; display:flex; align-items:center; gap:6px; white-space:nowrap; }
+.part span { font-size:20px; } .part b { font-size:17px; } .part small { font-size:12px; opacity:.8; }
+/* Round 4 */
+.speech.confirm { bottom:calc(8vh + 130px); }  /* above the action line */
+.vitals .hp { transition: transform .75s cubic-bezier(.2,.8,.2,1); } /* 25% slower slide */
+.note.spot::after { content:' (press Tab)'; color:#7a4b00; }
+.mobpointer i { inset:-26px; }            /* arrow sits outside the letter bubble */
+.mobpointer.big i { inset:-40px; }
+.camchooser > * { transition: opacity .2s; }
+.camchooser.hide > * { opacity:0; transition: opacity .15s; }
+.centernote.sticky { top:30%; }
+/* Action menu: one row of tabs, clickable */
+.actionmenu { pointer-events:auto; }
+.ambox { width:min(780px, 96vw); }
+.amtabs { flex-wrap:nowrap; gap:5px; }
+.amtabs span { padding:7px 11px; white-space:nowrap; cursor:pointer; font-size:15px; flex:1 1 auto; text-align:center; }
+.amtabs span:not(.on) { font-size:14px; }
+.amtabs span:hover { background:rgba(255,255,255,.16); }
+.amtabs span.on:hover { background:#5c9e3f; }
+.amitem { cursor:pointer; }
+.amitem:hover { border-color:#5c9e3f; }
+.amtabs .tabchev { position:absolute; left:50%; top:-20px; transform:translateX(-50%); font-style:normal; font-size:16px; color:#ffd84a; pointer-events:none; }

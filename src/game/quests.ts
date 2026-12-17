@@ -2,7 +2,7 @@
 export type QuestEvent = 'wood' | 'stone' | 'craft' | 'build' | 'plant' | 'harvest' | 'kill' | 'night' | 'water' | 'tree' | 'menu' | 'fell' | 'travel' | 'elderwood' | 'berries' | 'pick';
 export type Giver = 'Wren' | 'Brannoc' | 'Pip' | 'Guide Book';
 
-export interface QuestState { creaturesToNight4: number; tools: Set<string>; wallBuilt: number; isNight: boolean; nightInS: number; seeds: number; plots: number; thirsty: number; ripe: number }
+export interface QuestState { wood: number; creaturesToNight4: number; tools: Set<string>; wallBuilt: number; isNight: boolean; nightInS: number; seeds: number; plots: number; thirsty: number; ripe: number }
 
 export interface Quest {
   id: string;
@@ -46,7 +46,8 @@ export const QUESTS: Quest[] = [
   { id: 'blade', guide: [{ tab: 'Craft', item: 'craft:sword', say: '🗡️ Flint Blade' }], giver: 'Brannoc', title: 'Craft a Flint Blade', n: 1, has: (s) => (s.tools.has('sword') ? 1 : 0),
     intro: 'Make a Flint Blade. It hits twice as hard!',
     outro: 'Now that is a proper blade.' },
-  { id: 'wall', guide: [{ tab: 'Build', say: '🧱 Build: protect camp!' }, { tab: 'Build', item: 'build:timber', say: '🧱 Timber Wall' }], giver: 'Wren', title: 'Build the gate and 8 wall sections', n: 9, has: (s) => s.wallBuilt,
+  { id: 'wall', guide: [{ tab: 'Build', say: '🧱 Build: protect camp!' }, { tab: 'Build', item: 'build:timber', say: '🧱 Timber Wall' }], giver: 'Wren', title: 'Build the gate and wall sections', n: 9, has: (s) => s.wallBuilt,
+    goal: (s) => Math.min(32, Math.max(9, Math.floor(s.wood / 2) + 3)), // a bit more than your wood covers, so the lesson always hits running out
     intro: 'Build a wall around camp. The gate goes first!',
     outro: 'Nice wall! Let them claw at that while you type!', reward: { stone: 4 } },
   { id: 'harvest', when: (s) => s.ripe > 0, remind: (s) => (s.plots === 0 ? (s.seeds > 0 ? 'Plant your Sunroot seeds by the fire first (Farm → Plant Sunroot).' : 'You need Sunroot seeds. Creatures sometimes drop them at night.')
@@ -60,7 +61,7 @@ export const QUESTS: Quest[] = [
     noPin: true, intro: 'More monsters will be coming! Defeat them all!',
     outro: 'The meadow creatures fear the sound of your keys now. You are ready to explore! West of here lies the Whispering Forest, full of tall elderwood trees.' },
   { id: 'forest', giver: 'Wren', title: 'Travel to the Whispering Forest', n: 1, event: 'travel', detail: 'forest', unlock: 'forest',
-    guide: [{ tab: 'Farm', item: 'travel:forest', say: '🌲 Travel to the forest' }],
+    guide: [{ tab: 'Camp', item: 'travel:forest', say: '🌲 Travel to the forest' }],
     giveTool: 'book',
     intro: 'Take this Guide Book. It will tell you what to do wherever you go, just like we did here. Travel to the forest from the Camp tab. You will set up a new camp there.',
     outro: 'Welcome to the Whispering Forest! A campfire and workbench are ready. Creatures come here at night too, so build a wall.' },

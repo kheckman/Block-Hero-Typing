@@ -193,7 +193,7 @@ function startGame(env: Env, setup: RunSetup, save: SaveData | null, intro = '')
     const path = grid.find(player.cell, goals);
     if (!path) return false;
     goalKey = key;
-    player.followPath(path, fx, fz);
+    player.followPath(grid.smooth(player.cell, path), fx, fz); // straight lines, not zig-zags
     return true;
   }
 
@@ -260,7 +260,7 @@ function startGame(env: Env, setup: RunSetup, save: SaveData | null, intro = '')
   const TUT_REACH = Math.hypot(bench.x - camp.x, bench.z - camp.z) + 1.5; // reach past the workbench's far edge
   const quests = new QuestLog(save?.quests, skipTutorial);
   quests.stateNow = () => questState();
-  quests.ready = () => !tut && !cycle.isNight && frozen === 0 && !paused && !menuOpen && !midWord(); // daylight, never mid-word
+  quests.ready = () => !tut && (!guidesOn || (!cycle.isNight && frozen === 0 && !paused && !menuOpen && !midWord())); // guided: daylight, never mid-word
   {
     const emit = quests.emit.bind(quests);
     quests.emit = (e, n = 1, d) => { evt[e] = (evt[e] ?? 0) + n; if (!tut) emit(e, n, d); };
@@ -275,10 +275,11 @@ function startGame(env: Env, setup: RunSetup, save: SaveData | null, intro = '')
   const questState = () => ({
     creaturesToNight4: creaturesToNight4(),
     tools, wallBuilt: builtCount(world, plan), isNight: cycle.isNight, nightInS: cycle.isNight ? 0 : cycle.phaseLeftS,
-    seeds: inv.seeds, plots: farm.plots.length, thirsty: farm.plots.filter((p) => !p.watered && p.stage < 3).length, ripe: farm.ripeCount,
+    wood: inv.wood, seeds: inv.seeds, plots: farm.plots.length, thirsty: farm.plots.filter((p) => !p.watered && p.stage < 3).length, ripe: farm.ripeCount,
   });
   // Every quest line is a freeze you confirm with Enter; intros then stay pinned as the current job.
   quests.onSay = (who, text, kind) => {
+    if (kind === 'outro' && quests.current?.id === 'harvest' && guidesOn) { announce(who, text); announce('Pip', 'Don’t forget to replant your crops!'); return; }
     if (!guidesOn) { hud.toast(`💬 ${who}: ${text}`, 7000); if (kind === 'intro' && quests.started && !quests.current?.noPin) hud.task(`${who}:`, text, voiceColor(who)); return; }
     announce(who, text).then(() => { if (kind === 'intro' && quests.started && !quests.current?.noPin) hud.task(`${who}:`, text, voiceColor(who)); });
   };
@@ -388,6 +389,7 @@ function startGame(env: Env, setup: RunSetup, save: SaveData | null, intro = '')
   let tutNoFail = false;
   const evt: Record<string, number> = {};
   let wheelCount = 0, dragDist = 0;
+  let wasTypeable = false;
   let idleMs = 0; // counts only during real play (not menus, dialogs or pause)
   let seenTreeDone = (save?.quests?.idx ?? 0) > 2;
   const lessons = new Set<string>(save?.lessons ?? []);
@@ -648,6 +650,7 @@ function startGame(env: Env, setup: RunSetup, save: SaveData | null, intro = '')
   }
 
   function startNight(): void {
+    camDist = Math.max(camDist, 2.5 + (30 - 2.5) * 0.3); // follow camera: see more around you at night
     tonight = nightPlan(cycle.day);
     const n = tonight.n;
     const brambles = Math.floor(n * tonight.brambleShare);
@@ -705,7 +708,7 @@ function startGame(env: Env, setup: RunSetup, save: SaveData | null, intro = '')
   function morningChecklist(): void {
     const items = todoItems();
     const allDone = items.every((x) => x.done);
-    const html = `<h2 class="survived">🌅 You survived the night!</h2><h3>☀️ Day ${cycle.day} to-do list</h3><ul>${items.map((x) => `<li class="${x.done ? 'done' : ''}">${x.done ? '☑' : '☐'} ${x.label}</li>`).join('')}</ul>
+    const html = `<h2 class="survived">🌅 You survived the night!</h2><h3>☀️ Day ${cycle.isNight ? cycle.day + 1 : cycle.day} to-do list</h3><ul>${items.map((x) => `<li class="${x.done ? 'done' : ''}">${x.done ? '☑' : '☐'} ${x.label}</li>`).join('')}</ul>
       ${allDone ? '<p>Everything is done! Gather more wood and stone, and tend your crops.</p>' : ''}`;
     dialogChain = dialogChain.then(async () => {
       await waitFor(() => !paused && !menuOpen && !midWord());
@@ -732,7 +735,8 @@ function startGame(env: Env, setup: RunSetup, save: SaveData | null, intro = '')
     const pick = async (id: CamMode) => {
       settings.camMode = id; saveSettings(settings); syncCamBtn(); applyFollowMode();
       el.querySelectorAll<HTMLElement>('.ccopt').forEach((b) => b.classList.toggle('on', b.dataset.cam === id));
-      const my = ++demo; // a quick walk around camp to show the view
+      const my = ++demo; // a quick walk around camp to show the view (panel fades away so you can see)
+      el.classList.add('hide');
       for (const [dx, dz] of [[5, 0], [0, -5], [0, 0]]) {
         if (my !== demo) return;
         const c = grid.nearestStandable(camp.x + dx, camp.z + dz, 3);
@@ -741,6 +745,7 @@ function startGame(env: Env, setup: RunSetup, save: SaveData | null, intro = '')
         await sleep(60);
         await waitFor(() => player.arrived || my !== demo);
       }
+      if (my === demo) el.classList.remove('hide');
     };
     el.querySelectorAll<HTMLButtonElement>('.ccopt:not([disabled])').forEach((b) => b.addEventListener('click', () => { b.blur(); pick(b.dataset.cam as CamMode); }));
     await new Promise<void>((res) => el.querySelector('.ccok')!.addEventListener('click', () => res(), { once: true }));
@@ -779,8 +784,9 @@ function startGame(env: Env, setup: RunSetup, save: SaveData | null, intro = '')
   function hintCoach(): void {
     wallLock = false;
     if (tut || !guidesOn || hintStage >= 3) return;
-    const building = quests.current?.id === 'wall' && quests.started && !cycle.isNight;
-    if (!building) { if (hintStage === 1) { hud.spotNote(null); hintStage = 0; } return; }
+    const wallQuest = quests.current?.id === 'wall' && quests.started;
+    // The lesson belongs to the wall quest only; after it, building the rest of the wall is up to the player.
+    if (!wallQuest || cycle.isNight) { if (hintStage === 1) { hud.spotNote(null); hintStage = 0; } return; }
     if (hintStage === 0) {
       wallLock = inv.wood >= TIMBER_WOOD;
       if (!wallLock && quests.ready()) {
@@ -883,16 +889,23 @@ function startGame(env: Env, setup: RunSetup, save: SaveData | null, intro = '')
       items: [
         { icon: '🪵', name: 'Wood', n: inv.wood, low: inv.wood <= 5 },
         { icon: '🪨', name: 'Stone', n: inv.stone, low: tools.has('pickaxe') && inv.stone <= 3 },
-        { icon: '🍠', name: 'Sunroot', n: inv.sunroot },
-        { icon: '🌱', name: 'Sunroot seeds', n: inv.seeds },
-        { icon: '🌰', name: 'Tree seeds', n: inv.treeseed },
-        ...(unlocked.has('forest') ? [{ icon: '🫐', name: 'Berries', n: inv.berries }] : []),
+        // Stacks: one total; hover (or a change) opens the breakdown.
+        { icon: '🍠', name: 'Food', n: inv.sunroot + (inv.berries ?? 0), parts: [
+          { icon: '🍠', name: 'Sunroot', n: inv.sunroot },
+          ...(unlocked.has('forest') || inv.berries ? [{ icon: '🫐', name: 'Berries', n: inv.berries ?? 0 }] : []),
+        ] },
+        { icon: '🌱', name: 'Seeds', n: inv.seeds + inv.treeseed, parts: [
+          { icon: '🌱', name: 'Sunroot seeds', n: inv.seeds },
+          { icon: '🌰', name: 'Tree seeds', n: inv.treeseed },
+        ] },
         { icon: '🔥', name: 'Torches', n: inv.torch },
       ],
       tools: [...tools].map((t) => ({ icon: TOOL_ICON[t] ?? '🔧', name: t === 'book' ? 'Guide Book' : RECIPES.find((rc) => rc.id === t)?.name ?? t })),
     });
     // On-screen keyboard: after 3 slips on a letter, or 10 s without typing while a word is waiting.
     const typeable = fighting() ? !!mobs.locked : player.arrived && !blocked() && !!session.target;
+    if (typeable && !wasTypeable) idleMs = 0; // words just appeared: start the idle clock now
+    wasTypeable = typeable;
     const need = typeable ? shown.expected : '';
     hud.showKey(need && (slipStreak >= 3 || idleMs > 10_000) && !tutCoach && !still() && !menuOpen ? need : '');
     hud.setPanel(null);
@@ -952,18 +965,19 @@ function startGame(env: Env, setup: RunSetup, save: SaveData | null, intro = '')
     if (!nightActive()) tabs.push({ name: 'Gather', icon: '🪓', items: [
       g('chop', 'Walk to a tree and type to chop. +1 wood per word.'),
       g('mine', 'Walk to a rock and type to mine. +1 stone per rock.'),
-      ...(world.bushes?.length ? [g('pick', 'Walk to a berry bush and type to pick. +2 berries.')] : []),
+      ...(area === 'forest' && world.bushes.length ? [g('pick', 'Walk to a berry bush and type to pick. +2 berries.')] : []),
     ] });
+    const forestThing = (id: string) => (id === 'jam' || id === 'elder') && area !== 'forest' && !(id === 'jam' && inv.berries > 0);
     tabs.push({ name: 'Craft', icon: '🔨', items: RECIPES.map((rc, i) => ({
       id: `craft:${rc.id}`, icon: rc.heal ? '🍠' : '🔨', label: rc.name, detail: `${cost(rc.cost)} · ${rc.detail}`, why: blockedFor('craft', i), current: cur('craft') && recipeIdx === i,
       need: (rc.needs ?? []).every((t) => tools.has(t)) ? missing(rc.cost) : undefined,
       attn: !blockedFor('craft', i) && ((!!rc.heal && hp < MAX_HP) || (['bench', 'pickaxe', 'sword'].includes(rc.id) && !tools.has(rc.id))),
-    })) });
+    })).filter((it) => !forestThing(it.id.slice(6))) }); // only what this area offers
     tabs.push({ name: 'Build', icon: '🧱', note: `Camp wall ${builtCount(world, plan)}/${plan.length}. The gate goes up first.`, items: MATERIALS.map((m, i) => ({
       id: `build:${m.id}`, icon: '🧱', label: m.name, detail: `${cost(m.cost)} per section · ${m.id === 'stone' ? 'strong' : 'cheap'}`, why: blockedFor('build', recipeIdx, i), current: cur('build') && matIdx === i,
       need: tools.has('bench') ? missing(m.cost) : undefined,
       attn: wallTodo && !blockedFor('build', recipeIdx, i),
-    })) });
+    })).filter((it) => !forestThing(it.id.slice(6))) });
     const farmHere = area === 'meadow'; // each area gets its own farm in a later step
     if (!nightActive() && farmHere) tabs.push({ name: 'Farm', icon: '🌱', items: [
       { ...g('plant', `Till a plot by the fire and plant a Sunroot seed (${inv.seeds} left).`), need: inv.seeds <= 0 ? 'Sunroot seeds' : undefined },
@@ -1009,6 +1023,8 @@ function startGame(env: Env, setup: RunSetup, save: SaveData | null, intro = '')
     if (choice === 'fight') nightCraft = false;
     else {
       const [m, arg] = choice.split(':');
+      const same = m === mode && (m !== 'craft' || RECIPES[recipeIdx].id === arg) && (m !== 'build' || MATERIALS[matIdx].id === arg);
+      if (same && !(cycle.isNight && !nightCraft)) { notice = ''; render(); return; } // same job: keep the same words
       if (m === 'craft') recipeIdx = Math.max(0, RECIPES.findIndex((rc) => rc.id === arg));
       if (m === 'build') matIdx = Math.max(0, MATERIALS.findIndex((mt) => mt.id === arg));
       mode = m as Mode;
@@ -1094,9 +1110,9 @@ function startGame(env: Env, setup: RunSetup, save: SaveData | null, intro = '')
   let losTimer = 0, clearFor = 0;
   const losDir = new THREE.Vector3();
   /** Is the view from the character's head out to distance d clear of blocks? */
-  function clearAt(yaw: number, d: number): boolean {
-    losDir.set(-Math.sin(yaw) * Math.cos(CAM_PITCH), Math.sin(CAM_PITCH), -Math.cos(yaw) * Math.cos(CAM_PITCH));
-    for (let s = 0.6; s <= d; s += 0.3) {
+  function clearAt(yaw: number, d: number, pitch = CAM_PITCH): boolean {
+    losDir.set(-Math.sin(yaw) * Math.cos(pitch), Math.sin(pitch), -Math.cos(yaw) * Math.cos(pitch));
+    for (let s = 0.6; s <= d + 0.8; s += 0.3) { // +0.8: room around the camera itself
       const x = followGoal.x + losDir.x * s, y = followGoal.y + losDir.y * s, z = followGoal.z + losDir.z * s;
       if (world.get(Math.floor(x), Math.floor(y), Math.floor(z)) !== Block.Air) return false;
     }
@@ -1113,14 +1129,19 @@ function startGame(env: Env, setup: RunSetup, save: SaveData | null, intro = '')
     if (!clearAt(yaw, autoDist)) { autoDist = null; clearFor = 0; return; } // re-decide next tick
     if (clearAt(yaw, camDist)) { clearFor += 0.25; if (clearFor >= 1) { autoDist = null; clearFor = 0; } } else clearFor = 0;
   }
-  // ----- Still camera: fixed shots joined by short fades; slow glides between nearby jobs; a slow turn in the overview -----
+  // ----- Still camera. Rules (see PROJECT_NOTES): a shot changes only by a fade or a small re-aim (≤ 15°);
+  // no view lasts under ~2 s; re-aims finish as the hero arrives; no turning while working; menus/pause hold still.
   const wideCenter = new THREE.Vector3();
   let wideYaw = 0, wideDist = 22, closeDist = 6;
   type Shot = 'wide' | 'close' | 'night';
-  let shot: Shot = 'wide', wantFor = 0, camFading = false, gliding = false;
-  const camPos = new THREE.Vector3(), camLook = new THREE.Vector3(), anchorAt = new THREE.Vector3(), wideAim = new THREE.Vector3();
-  const glidePos = new THREE.Vector3(), glideLook = new THREE.Vector3();
-  const camTmp = new THREE.Vector3(), camTmp2 = new THREE.Vector3();
+  let shot: Shot = 'wide', wantFor = 0, camFading = false, shotStart = 0;
+  const HERO_SPEED = 4; // blocks per second (player.ts)
+  const MAX_AIM = 0.26; // ~15°
+  const camPos = new THREE.Vector3(), camLook = new THREE.Vector3(), anchorAt = new THREE.Vector3();
+  const aim = new THREE.Vector3(), aimTo = new THREE.Vector3();
+  let aimEnd = 0;
+  const camTmp = new THREE.Vector3(), camTmp2 = new THREE.Vector3(), camTmp3 = new THREE.Vector3();
+  const qTmp = new THREE.Quaternion(), qId = new THREE.Quaternion();
   const camFadeEl = document.createElement('div');
   camFadeEl.className = 'camfade';
   hudRoot.prepend(camFadeEl);
@@ -1131,40 +1152,79 @@ function startGame(env: Env, setup: RunSetup, save: SaveData | null, intro = '')
   function workSpot(out: THREE.Vector3): number {
     const p = player.root.position;
     if (player.arrived) { out.copy(p); return player.root.rotation.y; }
-    const h = player.travel.heading, r = player.travel.remaining;
-    out.set(p.x + Math.sin(h) * r, p.y, p.z + Math.cos(h) * r);
-    return h;
+    const d = player.destination;
+    out.set(d.x, world.heightAt(Math.floor(d.x), Math.floor(d.z)) + 1, d.z);
+    return d.yaw;
   }
-  /** Close shot for a spot: tries angles around the hero and keeps the clearest (no leaves or logs in the way). */
-  function closeFor(spot: THREE.Vector3, yaw: number, outPos: THREE.Vector3, outLook: THREE.Vector3): void {
+  /** Close shot for a spot: tries angles (closest to the current camera first, so it turns as little as possible)
+   *  and lower heights under tree tops. False when every view is blocked (then the overview is used). */
+  function closeFor(spot: THREE.Vector3, yaw: number, outPos: THREE.Vector3, outLook: THREE.Vector3, keepNear = true): boolean {
     followGoal.copy(spot).y += 1.5;
-    let bestD = -1, bestYaw = yaw + 0.6;
-    for (const off of [0.6, -0.6, 1.1, -1.1, 1.6, -1.6, 0.25, -0.25, 2.2, -2.2]) {
-      let d = closeDist;
-      while (d > 2.5 && !clearAt(yaw + off, d)) d -= 0.5;
-      if (d > bestD + 0.01) { bestD = d; bestYaw = yaw + off; }
-      if (d >= closeDist - 0.01) break;
+    const curYaw = Math.atan2(-(camera.position.x - spot.x), -(camera.position.z - spot.z));
+    const offs = [0.6, -0.6, 1.1, -1.1, 1.6, -1.6, 0.25, -0.25, 2.2, -2.2];
+    const wrap = (a: number) => Math.abs(Math.atan2(Math.sin(a), Math.cos(a)));
+    if (keepNear) offs.sort((p, q) => wrap(yaw + p - curYaw) - wrap(yaw + q - curYaw));
+    for (const pitch of [CAM_PITCH, 0.3]) {
+      for (const off of offs) {
+        for (let d = Math.min(closeDist, 8); d >= 3.5; d -= 0.5) {
+          if (!clearAt(yaw + off, d, pitch)) continue;
+          const cy = yaw + off;
+          outPos.set(-Math.sin(cy) * d * Math.cos(pitch), Math.sin(pitch) * d, -Math.cos(cy) * d * Math.cos(pitch)).add(followGoal);
+          if (!framedClear(outPos, spot, cy)) continue; // leaves or logs would fill the picture
+          outLook.set(spot.x + Math.sin(yaw) * 1.3, spot.y + 0.9, spot.z + Math.cos(yaw) * 1.3);
+          return true;
+        }
+      }
     }
-    const d = Math.max(2.5, bestD);
-    outPos.set(-Math.sin(bestYaw) * d * Math.cos(CAM_PITCH), Math.sin(CAM_PITCH) * d, -Math.cos(bestYaw) * d * Math.cos(CAM_PITCH)).add(followGoal);
-    outLook.set(spot.x + Math.sin(yaw) * 1.3, spot.y + 0.9, spot.z + Math.cos(yaw) * 1.3);
+    return false;
+  }
+  /** Rays from the camera to the hero's head, feet, sides and work spot must all be open. */
+  function framedClear(from: THREE.Vector3, spot: THREE.Vector3, cy: number): boolean {
+    const sx = Math.cos(cy), sz = -Math.sin(cy); // sideways
+    const pts: [number, number, number][] = [[0, 1.6, 0], [0, 0.4, 0], [sx * 1.2, 1, sz * 1.2], [-sx * 1.2, 1, -sz * 1.2]];
+    for (const [ox, oy, oz] of pts) {
+      const tx = spot.x + ox, ty = spot.y + oy, tz = spot.z + oz;
+      const dx = tx - from.x, dy = ty - from.y, dz = tz - from.z, len = Math.hypot(dx, dy, dz);
+      for (let s = 0; s < len - 0.7; s += 0.25) {
+        const b = world.get(Math.floor(from.x + (dx * s) / len), Math.floor(from.y + (dy * s) / len), Math.floor(from.z + (dz * s) / len));
+        if (b !== Block.Air && b !== Block.Door) return false;
+      }
+    }
+    return true;
   }
   function placeShot(kind: Shot): void {
-    gliding = false;
+    shotStart = performance.now();
     if (kind === 'close') {
       const yaw = workSpot(anchorAt);
-      closeFor(anchorAt, yaw, camPos, camLook);
-    } else if (kind === 'night') {
+      if (!closeFor(anchorAt, yaw, camPos, camLook)) { kind = 'wide'; }
+    }
+    if (kind === 'night') {
       // Night: high and wide, centered on camp, so creatures can be seen coming from every side.
       camLook.set(camp.x + 0.5, camp.y, camp.z + 0.5);
       wideGoal(camPos, Math.max(wideDist, 30), 1.05, camLook);
-    } else {
+    } else if (kind === 'wide') {
       wideCenter.copy(player.root.position);
       if (Math.hypot(wideCenter.x - camp.x, wideCenter.z - camp.z) < 9) wideCenter.set(camp.x + 0.5, camp.y, camp.z + 0.5);
       wideGoal(camPos); camLook.copy(wideCenter);
     }
-    wideAim.copy(camLook);
+    shot = kind;
+    aim.copy(camLook); aimTo.copy(camLook); aimEnd = 0;
+    // Apply now, so on-screen checks next frame use the new view (stale matrices caused back-to-back black cuts).
+    camera.position.copy(camPos); camera.lookAt(aim); camera.updateMatrixWorld();
   }
+  /** Point the camera toward p (without moving it), at most MAX_AIM away from the shot's own direction. */
+  function aimToward(p: THREE.Vector3, seconds: number): void {
+    const base = camTmp.copy(camLook).sub(camPos);
+    const len = base.length(); base.normalize();
+    const want = camTmp3.copy(p).sub(camPos).normalize();
+    qTmp.setFromUnitVectors(base, want);
+    const ang = 2 * Math.acos(Math.min(1, Math.abs(qTmp.w)));
+    if (ang > MAX_AIM) qTmp.copy(qId).slerp(qTmp, MAX_AIM / ang);
+    aimTo.copy(base.applyQuaternion(qTmp).multiplyScalar(len)).add(camPos);
+    aimEnd = performance.now() + Math.max(0.3, seconds) * 1000;
+  }
+  /** Is a point near the edge of (or off) the screen? */
+  function nearEdge(p: THREE.Vector3, m = 0.85): boolean { const v = camTmp3.copy(p).project(camera); return v.z > 1 || Math.abs(v.x) > m || Math.abs(v.y) > m; }
   const nearFire = () => Math.hypot(player.root.position.x - camp.x - 0.5, player.root.position.z - camp.z - 0.5) < 3.5;
   /** Close shot while working, the last steps of the walk to work, and standing at the fire. */
   const wantsClose = () => (mode !== 'idle' && !blocked() && (player.arrived ? !!session.target : player.travel.remaining < 1.6))
@@ -1172,44 +1232,47 @@ function startGame(env: Env, setup: RunSetup, save: SaveData | null, intro = '')
   function cutTo(kind: Shot): void {
     camFading = true; wantFor = 0;
     camFadeEl.classList.add('on');
-    setTimeout(() => { shot = kind; placeShot(kind); camFadeEl.classList.remove('on'); camFading = false; }, 260);
+    setTimeout(() => { placeShot(kind); camFadeEl.classList.remove('on'); camFading = false; }, 260);
   }
   function stillCamStep(fdt: number): void {
-    // Menus and pause hold the camera still (you might pick something else).
     if (!paused && !menuOpen && !camFading) {
+      const now = performance.now();
+      const dwellOk = now - shotStart > 2000; // every view stays at least ~2 s
+      const settled = now - shotStart > 800;  // never cut again right after a cut
+      const eta = player.arrived ? 0 : player.travel.remaining / HERO_SPEED;
+      const head = camTmp2.copy(player.root.position); head.y += 1;
       let want: Shot = fighting() ? 'night' : wantsClose() ? 'close' : 'wide';
-      // A short walk between jobs (about 2 s or less) keeps the close shot instead of fading out and back in.
-      if (shot === 'close' && want === 'wide' && mode !== 'idle' && !player.arrived && player.travel.remaining < 6) want = 'close';
-      if (want === 'close' && shot === 'close') {
+      if (want === 'close' && shot !== 'close') { const y = workSpot(camTmp3); if (!closeFor(camTmp3.clone(), y, camTmp.clone(), camTmp.clone())) want = 'wide'; }
+      if (shot === 'close' && want === 'wide' && !player.arrived) {
+        // Heading to the next job (or back to the fire) soon: skip the in-between overview.
+        const spot = new THREE.Vector3(); workSpot(spot);
+        const destClose = (mode !== 'idle' && !blocked()) || (mode === 'idle' && Math.hypot(spot.x - camp.x - 0.5, spot.z - camp.z - 0.5) < 3.5);
+        if (destClose && eta < 3.5) want = 'close';
+      }
+      if (want === 'night' && shot !== 'night') cutTo('night');
+      else if (want === shot) {
         wantFor = 0;
-        const yaw = workSpot(camTmp2);
-        if (player.arrived && camTmp2.distanceTo(anchorAt) > 1.5) {
-          // New job nearby: still in frame → slow glide to the new shot; otherwise one short fade.
-          anchorAt.copy(camTmp2);
-          closeFor(anchorAt, yaw, glidePos, glideLook);
-          const v = camTmp.copy(anchorAt).project(camera);
-          if (v.z < 1 && Math.abs(v.x) < 0.75 && Math.abs(v.y) < 0.75) gliding = true; else cutTo('close');
+        const spot = new THREE.Vector3(); workSpot(spot);
+        if (shot === 'close' && spot.distanceTo(anchorAt) > 1.5) {
+          // Next job: re-aim a little (finishing as the hero arrives) if it stays in view, else one fade.
+          const look = spot.clone(); look.y += 0.9;
+          if (!nearEdge(look, 0.7)) { aimToward(look, eta || 0.8); anchorAt.copy(spot); }
+          else if (settled && (dwellOk || nearEdge(head))) cutTo('close');
+        } else if (shot === 'wide' && !player.arrived) {
+          aimToward(spot, eta); // overview: a slow turn toward where the hero is going, done when they get there
         }
-      } else if (want !== shot) {
+        if (settled && shot !== 'night' && nearEdge(head) && (dwellOk || nearEdge(head, 1))) cutTo(shot); // about to leave the frame
+      } else if (settled && (dwellOk || nearEdge(head, 1))) {
         wantFor += fdt;
         if (wantFor >= (want === 'close' ? 0.15 : 0.8)) cutTo(want);
-      } else {
-        wantFor = 0;
-        if (shot === 'wide' && Math.hypot(player.root.position.x - wideCenter.x, player.root.position.z - wideCenter.z) > 12) cutTo('wide');
       }
-      if (gliding) {
-        camPos.lerp(glidePos, Math.min(1, fdt * 1.2)); camLook.lerp(glideLook, Math.min(1, fdt * 1.2));
-        if (camPos.distanceTo(glidePos) < 0.05) gliding = false;
-      }
-      // Overview: stay put, but turn very slowly toward where the hero is heading.
-      if (shot === 'wide') { workSpot(camTmp2); wideAim.lerp(camTmp2, Math.min(1, fdt * 0.3)); }
+      // Ease the aim so it lands exactly at aimEnd (never crawling on after the hero arrives).
+      const left = (aimEnd - now) / 1000;
+      if (left > 0) aim.lerp(aimTo, Math.min(1, fdt / left)); else aim.copy(aimTo);
     }
     camera.position.copy(camPos);
-    if (shot === 'close') camTmp.copy(camLook).lerp(camTmp2.copy(player.root.position).setY(player.root.position.y + 0.9), 0.25);
-    else if (shot === 'wide') camTmp.copy(wideAim);
-    else camTmp.copy(camLook);
-    env.controls.target.copy(camTmp);
-    camera.lookAt(camTmp);
+    env.controls.target.copy(aim);
+    camera.lookAt(aim);
   }
   /** Dev only (F6): save a picture of each camera style into public/cams/ for the setup screen. */
   let shotSet = 0;
@@ -1248,7 +1311,7 @@ function startGame(env: Env, setup: RunSetup, save: SaveData | null, intro = '')
       // Still camera: start on the overview, looking at camp from where the camera already is.
       wideCenter.set(camp.x + 0.5, camp.y, camp.z + 0.5);
       wideYaw = Math.atan2(-(camera.position.x - wideCenter.x), -(camera.position.z - wideCenter.z));
-      shot = wantsClose() ? 'close' : 'wide'; placeShot(shot); // start right on the shot, no cut
+      placeShot(wantsClose() ? 'close' : 'wide'); // start right on the shot, no cut
       return;
     }
     {
@@ -1271,7 +1334,10 @@ function startGame(env: Env, setup: RunSetup, save: SaveData | null, intro = '')
       const k = e.deltaY > 0 ? 1.1 : 0.9;
       if (shot === 'close') closeDist = THREE.MathUtils.clamp(closeDist * k, 3, 12); // kept for later close shots
       else wideDist = THREE.MathUtils.clamp(wideDist * k, 10, 40);
-      placeShot(shot);
+      // Zoom straight in/out along the view (no slide, no re-aim).
+      const off = camTmp.copy(camPos).sub(aim);
+      const nd = THREE.MathUtils.clamp(off.length() * k, 3, 45);
+      camPos.copy(aim).add(off.setLength(nd)); camLook.copy(aim).add(camTmp2.copy(camLook).sub(aim));
       return;
     }
     camDist = THREE.MathUtils.clamp((autoDist ?? camDist) * (e.deltaY > 0 ? 1.1 : 0.9), 2.5, 30);
@@ -1381,7 +1447,7 @@ function startGame(env: Env, setup: RunSetup, save: SaveData | null, intro = '')
   if (tut) setTimeout(() => runTutorial(), 800);
   else if (!save) { // skipped the tutorial: start at the fire, then chop wood as the first job
     mode = 'idle'; newSession();
-    setTimeout(() => { if (mode === 'idle') { mode = 'chop'; target = null; newSession(); hud.toast('💬 Wren: Let’s start by chopping some wood!', 6000); } }, 2500);
+    hud.toast('💬 Wren: Welcome! Press Tab to pick something to do.', 7000);
   }
   else if (!save) setTimeout(() => quests.start(), 1200);
   cycle.apply({ scene, sun, hemi, fire });
@@ -1462,8 +1528,10 @@ function startGame(env: Env, setup: RunSetup, save: SaveData | null, intro = '')
     // 2) Camera.
     await talk('Wren', "First, let's learn about the camera.");
     const w0 = wheelCount;
-    job('Wren', 'Scroll the mouse wheel to zoom in and out.', 'Zoom with the mouse wheel');
+    hud.setQuest('📜 Zoom with the mouse wheel');
+    const tipOff = hud.bigTip('🖱️ Scroll the mouse wheel to zoom in and out');
     await waitFor(() => wheelCount - w0 >= 4);
+    tipOff();
     await cameraChooser();
 
     // 3) Action menu: gathering.
@@ -1508,7 +1576,7 @@ function startGame(env: Env, setup: RunSetup, save: SaveData | null, intro = '')
     job('Brannoc', 'Mine 3 stones.', 'Mine 3 stones');
     await waitFor(() => { stoneLog(); return count('stone') - s0 >= 3; });
     await backToFire('Brannoc');
-    await talk('Brannoc', 'Good, solid stone! You will want more wood before dark.');
+    await talk('Brannoc', 'Good, solid stone! Go collect some more wood or stone until it gets dark.');
 
     // 6) One more tree, chosen from the menu.
     await talk('Wren', 'Open your menu and pick Chop wood again. Fell one more tree!');
@@ -1579,6 +1647,8 @@ function startGame(env: Env, setup: RunSetup, save: SaveData | null, intro = '')
     const m3 = tutSpawn();
     job('Wren', 'Defeat this creature by typing its word!', 'Defeat the creature');
     await waitFor(() => gone(m3));
+    await waitFor(() => !mobs.mobs.includes(m3)); // let it vanish completely first
+    await sleep(400);
     tutCoach = false; tutNoFail = false;
     await talk('Wren', 'Well done! You kept the fire safe all night. Here comes the dawn.');
     await fade(false);

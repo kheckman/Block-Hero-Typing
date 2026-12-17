@@ -51,9 +51,22 @@ Short, living record of decisions, status and next steps. Update every session.
 - Also done (2026-12-16, round 2): To-do tab in the action menu (lines are shortcuts), farming moved into the Camp tab, only actions possible in the current area, crops wait to ripen until the harvest lesson can start, no-tutorial players get quest lines as quick messages (no freezes) plus chevrons on Workbench/Pickaxe/Blade, bigger creature arrows (old arrow was stuck top-left by a CSS animation), game starts at the fire.
 - Done with step 1 (2026-12-16 feedback): camera tutorial (big centered 🎥 button, then "Keep the camera like this?" Yes/No), still camera eases in/out over the shoulder (also when standing at the fire; wide camp-centered view at night; zooms out while the Tab menu is open), morning to-do checklist, 💧/🧺 icons over crops, hint coaching while building the wall, centered nightfall warning (first one needs ENTER), centered health-bar lesson, stone always 1, particles never pause, no code-like tier-5 text, "Let's" wording, tutorial creatures reach the fire from past the workbench, skip-tutorial starts a true Day 1 (bench/pickaxe quests first; the first creature drops 3 seeds).
 
+## Next up (approved 2026-12-16)
+- Tutorial monsters: first creature's gold word stays while Wren explains; Brannoc claims the second as it walks in, then "HYAH!".
+- Farming: 🌱 over the next 3 empty plots (only while holding seeds); big countdown on the plot being worked, small rings on others (water/harvest/plant).
+- Walls: build Timber only; "Upgrade to Stone" action; drop the Elderwood Wall.
+- Fire fuel: holds 10 wood, full at dawn → empty at dusk; Add wood (Camp tab + night Fight tab), short words, 2 fuel per word; NPC warns (earlier on easier modes); out = no creature markers + darker; picture gauge by the day timer; Gentle never goes fully out (embers keep markers). Day 2 lesson: NPC adds wood, Night 2 it runs out on purpose, NPC relights and promises to keep an eye on it.
+- Idea backlog: read-aloud (af_heart) for every tutorial line + "Read to me" setting.
+
 ## Audio
 - Read-aloud voice: Kokoro TTS (Apache-2.0 weights, hexgrad/Kokoro-82M), voice af_heart, via kokoro-onnx (MIT). Clips are pre-generated (public/voice/*.mp3) from content/voice-lines.json with scripts/gen-voice.py; nothing of the model ships. Keep the Apache-2.0 credit in the game credits. Final audio, not a placeholder.
-- Still camera = fixed shots joined by short fades (motion-sickness choice by owner); close shot keeps still for nearby jobs.
+- Still camera rules (owner, to limit motion sickness — don't break these):
+  1. A shot changes only by a short fade, or a small re-aim of at most ~15° (camera position stays put).
+  2. No view stays on screen for less than ~2 s; skip in-between views (e.g. overview flash between jobs).
+  3. Re-aims are timed to finish exactly as the hero arrives — never crawl on afterwards.
+  4. No turning while working; nearby next jobs get a small re-aim; anything bigger is a fade.
+  5. Fade when the hero is about to leave the frame. Mouse-wheel zoom moves straight in/out (no slide).
+  6. Tab menu and pause freeze the camera. Night: wide, camp-centered view. Follow cam: ≥30% zoom-out at night.
 - Camera pictures: public/cams/{still,follow,pov}.jpg, captured in dev with F6 (vite.config.ts dev-only endpoint). The POV picture is a mock-up until that camera exists.
 
 ## Research

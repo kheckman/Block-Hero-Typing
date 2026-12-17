@@ -65,7 +65,10 @@ export class Player {
     this.face.set(fx, fz);
   }
 
-  /** True once the character has reached the end of its path. */
+  /** Where the walk ends, and the way the character will face there (same convention as root.rotation.y). */
+  get destination(): { x: number; z: number; yaw: number } {
+    return { x: this.goal.x, z: this.goal.y, yaw: Math.atan2(this.face.x - this.goal.x, this.face.y - this.goal.y) };
+  }
   /** Distance left on the current walk and its overall heading (same convention as root.rotation.y). */
   get travel(): { remaining: number; heading: number } {
     let rem = 0, px = this.pos.x, pz = this.pos.y;
@@ -107,7 +110,7 @@ export class Player {
     const yaw = Math.atan2(look.x - this.pos.x, look.y - this.pos.y);
     let dy = yaw - this.root.rotation.y;
     dy = Math.atan2(Math.sin(dy), Math.cos(dy));
-    this.root.rotation.y += dy * Math.min(1, dt * 12);
+    this.root.rotation.y += dy * Math.min(1, dt * 7); // gentle turns
     const gy = this.world.heightAt(Math.floor(this.pos.x), Math.floor(this.pos.y)) + 1;
     const py = this.root.position.y;
     this.root.position.set(this.pos.x, py === 0 ? gy : py + (gy - py) * Math.min(1, dt * 10), this.pos.y);

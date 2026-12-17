@@ -31,6 +31,35 @@ export class PathGrid {
     return hb;
   }
 
+  /** Can you walk straight from a to b? Every cell under a wide line must be standable with small steps. */
+  private straight(a: Cell, b: Cell): boolean {
+    const dx = b.x - a.x, dz = b.z - a.z, n = Math.ceil(Math.hypot(dx, dz) * 4);
+    let prevH = this.stand(a.x, a.z);
+    if (prevH === null) return false;
+    for (let i = 1; i <= n; i++) {
+      const t = i / n, x = a.x + 0.5 + dx * t, z = a.z + 0.5 + dz * t;
+      for (const [ox, oz] of [[0, 0], [0.3, 0.3], [-0.3, -0.3], [0.3, -0.3], [-0.3, 0.3]]) {
+        const h = this.stand(Math.floor(x + ox), Math.floor(z + oz));
+        if (h === null || Math.abs(h - prevH) > 1) return false;
+      }
+      prevH = this.stand(Math.floor(x), Math.floor(z))!;
+    }
+    return true;
+  }
+  /** Shorten a grid path to straight runs (no zig-zag): keep only the turns that are really needed. */
+  smooth(start: Cell, path: Cell[]): Cell[] {
+    if (path.length < 2) return path;
+    const out: Cell[] = [];
+    let from = start, i = 0;
+    while (i < path.length) {
+      let j = path.length - 1;
+      while (j > i && !this.straight(from, path[j])) j--;
+      out.push(path[j]);
+      from = path[j]; i = j + 1;
+    }
+    return out;
+  }
+
   /** Nearest standable cell to (x, z) by expanding rings. */
   nearestStandable(x: number, z: number, maxR = 6): Cell | null {
     for (let r = 0; r <= maxR; r++) for (let dx = -r; dx <= r; dx++) for (let dz = -r; dz <= r; dz++) {

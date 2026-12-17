@@ -24,6 +24,13 @@ export function openActionMenu(root: HTMLElement, tabs: MenuTab[], startTab: num
     let flash = '';
 
     const tabIdx = (name: string) => tabs.findIndex((x) => x.name === name);
+    // Safety: if a guide names the wrong tab for its item, use the tab that actually has the item.
+    for (const st of guide ?? []) {
+      if (st.item && !tabs[tabIdx(st.tab)]?.items.some((x) => x.id === st.item)) {
+        const real = tabs.find((x) => x.items.some((it) => it.id === st.item));
+        if (real) st.tab = real.name;
+      }
+    }
     /** What the guide wants next: a key group plus the waypoint. */
     const need = (): { key: 'D' | 'A' | 'S' | 'W' | 'ENTER'; step: GuideStep } | null => {
       if (!guide) return null;
@@ -48,17 +55,33 @@ export function openActionMenu(root: HTMLElement, tabs: MenuTab[], startTab: num
       const targetItem = n && n.step.item ? tabs[targetTab]?.items.findIndex((x) => x.id === n.step.item) : -1;
       el.innerHTML = `${n ? keycaps(n.key === 'ENTER' ? ['ENTER'] : [n.key, KEY_ALT[n.key]], n.step.say ?? '') : ''}
       <div class="ambox ${n ? 'guided' : ''}">
-        <div class="amtabs">${tabs.map((x, k) => `<span class="${k === t ? 'on' : ''} ${k === targetTab && k !== t ? 'goal' : ''}">${!n && x.items.some((it) => it.attn) ? '<i class="tabchev">▼</i>' : ''}${x.icon ?? ''} ${esc(x.name)}</span>`).join('')}</div>
+        <div class="amtabs">${tabs.map((x, k) => `<span data-t="${k}" class="${k === t ? 'on' : ''} ${k === targetTab && k !== t ? 'goal' : ''}">${!n && x.items.some((it) => it.attn) ? '<i class="tabchev">▼</i>' : ''}${x.icon ?? ''} ${esc(x.name)}</span>`).join('')}</div>
         ${tab.note ? `<p class="amnote">${esc(tab.note)}</p>` : ''}
         <div class="amitems">${tab.items.map((it, k) => `
-          <div class="amitem ${k === i ? 'sel' : ''} ${it.why ? 'off' : ''} ${it.current ? 'current' : ''} ${t === targetTab && k === targetItem ? 'goal' : ''}">
+          <div data-i="${k}" class="amitem ${k === i ? 'sel' : ''} ${it.why ? 'off' : ''} ${it.current ? 'current' : ''} ${t === targetTab && k === targetItem ? 'goal' : ''}">
             <b>${!n && it.attn ? '<span class="chev">❯</span>' : ''}<span class="amicon">${it.icon ?? ''}</span>${esc(it.label)}</b>
             <small>${esc(it.why ?? it.detail)}</small>
             ${it.current ? '<span class="check" title="Selected now">✓</span>' : ''}
           </div>`).join('')}</div>
         <p class="amerr">${esc(flash)}</p>
-        <p class="amhelp">${n ? 'Press the key shown above · Esc to skip' : `A/D ←/→ tabs · W/S ↑/↓ choose · Tab or Enter to do it · Esc to close${pausesGame ? ' · Game paused' : ' · Game keeps running!'}`}</p>
+        <p class="amhelp">${n ? 'Press the key shown above (or click it) · Esc to skip' : `Click, or A/D ←/→ tabs · W/S ↑/↓ choose · Tab or Enter to do it · Esc to close${pausesGame ? ' · Game paused' : ' · Game keeps running!'}`}</p>
       </div>`;
+      // Mouse: click a tab to open it; click an action to do it. Guided: only the highlighted step responds.
+      el.querySelectorAll<HTMLElement>('[data-t]').forEach((s) => s.addEventListener('click', () => {
+        const k = Number(s.dataset.t);
+        if (n && k !== targetTab) return;
+        t = k; i = 0; flash = ''; draw();
+      }));
+      el.querySelectorAll<HTMLElement>('[data-i]').forEach((d) => d.addEventListener('click', () => {
+        const k = Number(d.dataset.i);
+        if (n && !(t === targetTab && k === targetItem)) return;
+        i = k;
+        const it = tabs[t].items[i];
+        if (it.why && !n && it.need) return close(`need:${it.need}`);
+        if (it.why && !n) { flash = `Can't do that yet: ${it.why}`; draw(); return; }
+        close(it.id);
+      }));
+      el.querySelector('.ambox')?.addEventListener('click', (e) => e.stopPropagation());
     };
     const close = (v: string | null) => {
       window.removeEventListener('keydown', onKey, true);

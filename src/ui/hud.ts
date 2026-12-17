@@ -121,6 +121,14 @@ export class Hud {
   spotNote(id: string | null): void {
     for (const [k, el] of this.noteEls) spotlight(el, k === id, 1.6, 0.22);
   }
+  /** Big message in the middle of the screen that stays until the returned function is called. */
+  bigTip(text: string): () => void {
+    const el = document.createElement('div');
+    el.className = 'centernote sticky';
+    el.textContent = text;
+    this.toasts.parentElement!.appendChild(el);
+    return () => { el.classList.add('out'); setTimeout(() => el.remove(), 700); };
+  }
   /** Big message in the middle of the screen that fades away. */
   centerNote(text: string, ms = 3500): void {
     const el = document.createElement('div');
@@ -150,9 +158,23 @@ export class Hud {
   setDay(html: string): void { if (this.day.innerHTML !== html) this.day.innerHTML = html; }
 
   /** Bottom-left: inventory squares (stacked), tools, HP bar, momentum. */
-  setVitals(v: { hp: number; max: number; momentum: number; items: { icon: string; name: string; n: number; low?: boolean }[]; tools: { icon: string; name: string }[] }): void {
+  private partCounts = new Map<string, string>();
+  private openUntil = new Map<string, number>();
+  setVitals(v: { hp: number; max: number; momentum: number; items: { icon: string; name: string; n: number; low?: boolean; parts?: { icon: string; name: string; n: number }[] }[]; tools: { icon: string; name: string }[] }): void {
+    const now = performance.now();
+    for (const it of v.items) {
+      if (!it.parts) continue;
+      const key = it.parts.map((p) => p.n).join(',');
+      const prev = this.partCounts.get(it.name);
+      this.partCounts.set(it.name, key);
+      if (prev !== undefined && prev !== key) { // a count changed: open this stack for 2 s
+        this.openUntil.set(it.name, now + 2000);
+        setTimeout(() => this.vitals.querySelector(`.slot[data-n="${it.name}"]`)?.classList.remove('open'), 2050);
+      }
+    }
     const html = `
-      <div class="inv">${v.items.map((it) => `<div class="slot ${it.low ? 'low' : ''}" title="${it.name}"><span>${it.icon}</span><b>${it.n}</b></div>`).join('')}</div>
+      <div class="inv">${v.items.map((it) => `<div class="slot ${it.low ? 'low' : ''} ${it.parts ? 'stack' : ''} ${(this.openUntil.get(it.name) ?? 0) > now ? 'open' : ''}" data-n="${it.name}" title="${it.name}"><span>${it.icon}</span><b>${it.n}</b>${
+        it.parts ? `<div class="parts">${it.parts.map((p) => `<div class="part"><span>${p.icon}</span><b>${p.n}</b><small>${p.name}</small></div>`).join('')}</div>` : ''}</div>`).join('')}</div>
       <div class="tools">${v.tools.map((t) => `<span class="tool" title="${t.name}">${t.icon}</span>`).join('')}</div>
       <div class="hp"><span>❤️</span><div class="hpbar big"><i style="width:${(v.hp / v.max) * 100}%"></i></div><b>${Math.ceil(v.hp)}</b></div>
       <div class="mom" title="Momentum: type words with no mistakes">${'◆'.repeat(v.momentum)}${'◇'.repeat(5 - v.momentum)}</div>`;
