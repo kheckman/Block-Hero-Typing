@@ -86,7 +86,8 @@ function createEnv(seed: number, edits?: [number, Block][]) {
     env.onFrame(t);
     grass.update(t);
     parts.controls.update();
-    parts.renderer.render(parts.scene, parts.camera);
+    if (import.meta.env.DEV && (window as unknown as { __bht?: { noRender?: boolean } }).__bht?.noRender) parts.camera.updateMatrixWorld();
+    else parts.renderer.render(parts.scene, parts.camera);
   });
   return env;
 }
@@ -125,6 +126,11 @@ async function boot(): Promise<void> {
     startGame(env, setup, null, intro);
   }
 }
+
+/** Dev-only test hook for scripted playtests (stripped from production builds by Vite). */
+type TestHook = { timeScale: number; noRender: boolean; events: { t: number; kind: string; data?: unknown }[] } & Record<string, unknown>;
+const TEST: TestHook | null = import.meta.env.DEV ? ((window as unknown as { __bht?: TestHook }).__bht ??= { timeScale: 1, noRender: false, events: [] }) : null;
+const testLog = (kind: string, data?: unknown) => { if (TEST) TEST.events.push({ t: performance.now(), kind, data }); };
 
 function startGame(env: Env, setup: RunSetup, save: SaveData | null, intro = ''): void {
   const { difficulty, lettersOnly, skipTutorial } = setup;
@@ -563,7 +569,7 @@ function startGame(env: Env, setup: RunSetup, save: SaveData | null, intro = '')
       if (!seenLevelUp) {
         seenLevelUp = true;
         announce('Wren', `You are getting faster! As you get better, the words get a little harder. New level: ${TIERS[skill.tier].name}.`);
-      } else announce('Wren', `⬆️ Typing difficulty increased! New level: ${TIERS[skill.tier].name}.`);
+      } else announce('Wren', `⬆️ Level up! New keys: ${TIERS[skill.tier].name}.`);
     } else if (skill.changed === 'down') hud.toast(`Let’s practice: ${TIERS[skill.tier].name}`, 4000);
     skill.changed = null;
     momentum = missed.size === 0 ? Math.min(5, momentum + 1) : 0;
@@ -789,7 +795,7 @@ function startGame(env: Env, setup: RunSetup, save: SaveData | null, intro = '')
     if (!wallQuest || cycle.isNight) { if (hintStage === 1) { hud.spotNote(null); hintStage = 0; } return; }
     if (hintStage === 0) {
       wallLock = inv.wood >= TIMBER_WOOD;
-      if (!wallLock && quests.ready()) {
+      if (!wallLock) { // out of wood: latch right away (the lines wait for a calm moment on their own)
         hintStage = 1;
         remindAt = Infinity;
         (async () => {
@@ -807,7 +813,7 @@ function startGame(env: Env, setup: RunSetup, save: SaveData | null, intro = '')
           frozen++; syncClock();
           await bigKeyPrompt(hudRoot, 'TAB', 'Press TAB and pick Chop wood', ['Tab']);
           frozen--; syncClock();
-          await openMenu();
+          await openMenu([{ tab: 'Gather', item: 'chop', say: '🪓 Chop wood' }]); // guided: no reading needed
           if ((mode as Mode) !== 'chop') remindAt = performance.now() + 5000;
         })();
       }
@@ -1013,6 +1019,9 @@ function startGame(env: Env, setup: RunSetup, save: SaveData | null, intro = '')
     menuFreeze = false;
     syncClock();
     if (!choice) return;
+    await applyChoice(choice);
+  }
+  async function applyChoice(choice: string): Promise<void> {
     if (choice.startsWith('need:')) {
       const r = choice.slice(5);
       announce(r.includes('seed') ? 'Pip' : 'Brannoc', `You need more ${r} before you can do that!`);
@@ -1208,6 +1217,7 @@ function startGame(env: Env, setup: RunSetup, save: SaveData | null, intro = '')
       wideGoal(camPos); camLook.copy(wideCenter);
     }
     shot = kind;
+    testLog('shot', kind);
     aim.copy(camLook); aimTo.copy(camLook); aimEnd = 0;
     // Apply now, so on-screen checks next frame use the new view (stale matrices caused back-to-back black cuts).
     camera.position.copy(camPos); camera.lookAt(aim); camera.updateMatrixWorld();
@@ -1231,6 +1241,7 @@ function startGame(env: Env, setup: RunSetup, save: SaveData | null, intro = '')
     || (mode === 'idle' && player.arrived && nearFire());
   function cutTo(kind: Shot): void {
     camFading = true; wantFor = 0;
+    testLog('cut', kind);
     camFadeEl.classList.add('on');
     setTimeout(() => { placeShot(kind); camFadeEl.classList.remove('on'); camFading = false; }, 260);
   }
@@ -1249,7 +1260,7 @@ function startGame(env: Env, setup: RunSetup, save: SaveData | null, intro = '')
         const destClose = (mode !== 'idle' && !blocked()) || (mode === 'idle' && Math.hypot(spot.x - camp.x - 0.5, spot.z - camp.z - 0.5) < 3.5);
         if (destClose && eta < 3.5) want = 'close';
       }
-      if (want === 'night' && shot !== 'night') cutTo('night');
+      if (want === 'night' && shot !== 'night') { if (dwellOk || mobs.alive.some((m) => mobs.distTo(m) < 10)) cutTo('night'); }
       else if (want === shot) {
         wantFor = 0;
         const spot = new THREE.Vector3(); workSpot(spot);
@@ -1444,12 +1455,24 @@ function startGame(env: Env, setup: RunSetup, save: SaveData | null, intro = '')
   if (!tut) questTick();
   if (area !== 'meadow') { const a = area; area = 'meadow'; areaEdits.meadow = [...world.edits]; enterArea(a, false); }
   berries.build(world);
+  if (TEST) Object.assign(TEST, {
+    get: () => ({
+      tut, day: cycle.day, night: cycle.isNight, phaseLeft: cycle.phaseLeftS, mode, area, hp, kills, points: totalPoints,
+      inv: { ...inv }, tools: [...tools], quest: quests.current?.id ?? null, questStarted: quests.started, questIdx: quests.idx,
+      word: fighting() ? (mobs.locked ? mobs.locked.session.target.slice(mobs.locked.session.pos) : '') : session.done ? '' : session.target.slice(session.pos),
+      typeable: fighting() ? !!mobs.locked : player.arrived && !blocked() && !!session.target && !session.done,
+      fighting: fighting(), mobs: mobs.alive.length, frozen, paused, menuOpen, wallLock, shot, camMode: settings.camMode, tier: skill.tier,
+      built: builtCount(world, plan), plan: plan.length, todo: todoItems(), blocked: blocked(), arrived: player.arrived, unlocked: [...unlocked],
+      plots: farm.plots.length, ripe: farm.ripeCount,
+    }),
+    act: (id: string) => applyChoice(id),
+  });
   if (tut) setTimeout(() => runTutorial(), 800);
   else if (!save) { // skipped the tutorial: start at the fire, then chop wood as the first job
     mode = 'idle'; newSession();
     hud.toast('💬 Wren: Welcome! Press Tab to pick something to do.', 7000);
+    setTimeout(() => quests.start(), 1200); // first quest (was unreachable)
   }
-  else if (!save) setTimeout(() => quests.start(), 1200);
   cycle.apply({ scene, sun, hemi, fire });
 
   // ================= Day 1 tutorial (scripted; nothing counts until Day 2) =================
@@ -1523,10 +1546,10 @@ function startGame(env: Env, setup: RunSetup, save: SaveData | null, intro = '')
     await waitFor(() => count('fell') > f0);
     tutCoach = false;
     await backToFire('Wren');
-    await talk('Wren', 'Timber! Well done. Come back to the fire after every job, and we will tell you what to do next.');
+    await talk('Wren', 'Timber! Great job. Come back to the fire after each job.');
 
     // 2) Camera.
-    await talk('Wren', "First, let's learn about the camera.");
+    await talk('Wren', "First, let's learn the camera.");
     const w0 = wheelCount;
     hud.setQuest('📜 Zoom with the mouse wheel');
     const tipOff = hud.bigTip('🖱️ Scroll the mouse wheel to zoom in and out');
@@ -1535,7 +1558,7 @@ function startGame(env: Env, setup: RunSetup, save: SaveData | null, intro = '')
     await cameraChooser();
 
     // 3) Action menu: gathering.
-    await talk('Wren', 'Everything you can do lives in your action menu. Let’s open it.');
+    await talk('Wren', 'Your menu has everything you can do. Let’s open it!');
     await menuStep([{ tab: 'Gather', item: 'chop', say: '🪓 Chop wood is picked. Press ENTER!' }]);
     job('Wren', 'Chop down another tree.');
     f0 = count('fell');
@@ -1572,7 +1595,7 @@ function startGame(env: Env, setup: RunSetup, save: SaveData | null, intro = '')
     frozen--; syncClock();
     const dirs: Record<string, 'f' | 'b' | 'l' | 'r'> = { ArrowUp: 'f', ArrowDown: 'b', ArrowLeft: 'l', ArrowRight: 'r' };
     retarget(dirs[lastBigKey] ?? 'r');
-    await talk('Brannoc', 'See? The arrow keys pick a different rock or tree, any time before you start typing.');
+    await talk('Brannoc', 'See? Arrow keys pick a different rock or tree.');
     job('Brannoc', 'Mine 3 stones.', 'Mine 3 stones');
     await waitFor(() => { stoneLog(); return count('stone') - s0 >= 3; });
     await backToFire('Brannoc');
@@ -1609,7 +1632,7 @@ function startGame(env: Env, setup: RunSetup, save: SaveData | null, intro = '')
     const sideA = away + 1.7;
     const from = new THREE.Vector3(camp.x + Math.cos(sideA) * 13 + 0.5, camp.y + 1, camp.z + Math.sin(sideA) * 13 + 0.5);
     showEdgeArrow(from);
-    await talk('Wren', 'Something is coming from that side! See the big creature marker? Markers like it show where creatures are, even ones you cannot see yet.');
+    await talk('Wren', 'Something is coming! See the big marker? It shows where a creature is.');
     showEdgeArrow(null);
     const m2 = mobs.spawn('gloomling', mobs.uniqueWord(combatWord), 1.1, { r: 13, angle: sideA, noTarget: true });
     m2.reach = TUT_REACH;
@@ -1645,7 +1668,7 @@ function startGame(env: Env, setup: RunSetup, save: SaveData | null, intro = '')
     nightCraft = false;
     hp = MAX_HP;
     const m3 = tutSpawn();
-    job('Wren', 'Defeat this creature by typing its word!', 'Defeat the creature');
+    job('Wren', 'Type the word to beat the creature!', 'Defeat the creature');
     await waitFor(() => gone(m3));
     await waitFor(() => !mobs.mobs.includes(m3)); // let it vanish completely first
     await sleep(400);
@@ -1671,7 +1694,7 @@ function startGame(env: Env, setup: RunSetup, save: SaveData | null, intro = '')
     unlocked.add(a);
     if (learning && !tut && areaTier() > skill.tier) {
       skill.tier = areaTier();
-      announce('Wren', `⬆️ Typing difficulty increased! New area, new keys: ${TIERS[skill.tier].name}.`);
+      announce('Wren', `⬆️ New place, new keys: ${TIERS[skill.tier].name}.`);
     }
     persist();
   }
@@ -1748,6 +1771,7 @@ function startGame(env: Env, setup: RunSetup, save: SaveData | null, intro = '')
   /** Show a line (queued, never over the pause screen or a menu) and wait for Enter. */
   let dialogChain: Promise<void> = Promise.resolve();
   function announce(who: Giver, text: string): Promise<void> {
+    testLog('say', `${who}: ${text}`);
     dialogChain = dialogChain.then(async () => {
       await waitFor(() => !paused && !menuOpen && !midWord());
       frozen++; syncClock();
@@ -1770,7 +1794,7 @@ function startGame(env: Env, setup: RunSetup, save: SaveData | null, intro = '')
     persist(true);
     if (learning && areaTier() > skill.tier) {
       skill.tier = areaTier();
-      announce('Wren', `⬆️ Typing difficulty increased! In the meadow you will practice: ${TIERS[skill.tier].name}.`);
+      announce('Wren', `⬆️ Level up! Now you will practice: ${TIERS[skill.tier].name}.`);
     }
     quests.start();
     questTick();
@@ -1802,7 +1826,7 @@ function startGame(env: Env, setup: RunSetup, save: SaveData | null, intro = '')
   let lastArrived = true;
   const seeV = new THREE.Vector3(), seeV2 = new THREE.Vector3();
   env.onFrame = (t) => {
-    const fdt = Math.min(0.1, (t - lastFrame) / 1000);
+    const fdt = Math.min(0.1, (t - lastFrame) / 1000) * (TEST?.timeScale ?? 1);
     lastFrame = t;
     {
       // Update the see-through hole around the character.
@@ -1855,7 +1879,7 @@ function startGame(env: Env, setup: RunSetup, save: SaveData | null, intro = '')
       env.controls.target.copy(followGoal);
       camera.lookAt(followGoal);
     }
-    const activeMs = clock.tick();
+    const activeMs = clock.tick() * (TEST?.timeScale ?? 1);
     const wasNight = cycle.isNight;
     if (tut) {
       // Tutorial: time of day is scripted; creatures move on real frame time, never fail.

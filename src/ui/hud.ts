@@ -174,7 +174,7 @@ export class Hud {
     }
     const html = `
       <div class="inv">${v.items.map((it) => `<div class="slot ${it.low ? 'low' : ''} ${it.parts ? 'stack' : ''} ${(this.openUntil.get(it.name) ?? 0) > now ? 'open' : ''}" data-n="${it.name}" title="${it.name}"><span>${it.icon}</span><b>${it.n}</b>${
-        it.parts ? `<div class="parts">${it.parts.map((p) => `<div class="part"><span>${p.icon}</span><b>${p.n}</b><small>${p.name}</small></div>`).join('')}</div>` : ''}</div>`).join('')}</div>
+        it.parts ? `<div class="parts">${it.parts.map((p) => `<div class="part"><span>${p.icon}</span><b>${p.n}</b><small>${p.n === 1 ? p.name.replace(/ies$/, 'y').replace(/s$/, '') : p.name}</small></div>`).join('')}</div>` : ''}</div>`).join('')}</div>
       <div class="tools">${v.tools.map((t) => `<span class="tool" title="${t.name}">${t.icon}</span>`).join('')}</div>
       <div class="hp"><span>❤️</span><div class="hpbar big"><i style="width:${(v.hp / v.max) * 100}%"></i></div><b>${Math.ceil(v.hp)}</b></div>
       <div class="mom" title="Momentum: type words with no mistakes">${'◆'.repeat(v.momentum)}${'◇'.repeat(5 - v.momentum)}</div>`;

@@ -38,16 +38,16 @@ export const QUESTS: Quest[] = [
   { id: 'water', remind: (s) => (s.plots === 0 ? 'Plant some Sunroot first (Farm → Plant Sunroot).'
       : s.thirsty > 0 ? 'Water your thirsty crops (yellow leaves).'
       : 'All watered! They will get thirsty again as they grow. Keep an eye on the leaves.'), guide: [{ tab: 'Farm', item: 'water', say: '💧 Water' }], giver: 'Pip', title: 'Water your crops 3 times', n: 3, event: 'water',
-    intro: 'Yellow leaves mean thirsty! Water your crops.',
+    intro: 'Yellow leaves need water. Water your crops!',
     outro: 'They love you already.' },
   { id: 'tree', guide: [{ tab: 'Farm', item: 'tree', say: '🌳 Plant a tree' }], giver: 'Wren', title: 'Replant a tree', n: 1, event: 'tree',
     intro: 'Trees drop tree seeds. Plant one where a tree used to be!',
-    outro: 'In a few minutes it will be a full tree again.' },
+    outro: 'Soon it will grow into a big tree!' },
   { id: 'blade', guide: [{ tab: 'Craft', item: 'craft:sword', say: '🗡️ Flint Blade' }], giver: 'Brannoc', title: 'Craft a Flint Blade', n: 1, has: (s) => (s.tools.has('sword') ? 1 : 0),
     intro: 'Make a Flint Blade. It hits twice as hard!',
     outro: 'Now that is a proper blade.' },
   { id: 'wall', guide: [{ tab: 'Build', say: '🧱 Build: protect camp!' }, { tab: 'Build', item: 'build:timber', say: '🧱 Timber Wall' }], giver: 'Wren', title: 'Build the gate and wall sections', n: 9, has: (s) => s.wallBuilt,
-    goal: (s) => Math.min(32, Math.max(9, Math.floor(s.wood / 2) + 3)), // a bit more than your wood covers, so the lesson always hits running out
+    goal: (s) => Math.min(32, Math.max(9, s.wallBuilt + Math.floor(s.wood / 2) + 3)), // counts sections already built // a bit more than your wood covers, so the lesson always hits running out
     intro: 'Build a wall around camp. The gate goes first!',
     outro: 'Nice wall! Let them claw at that while you type!', reward: { stone: 4 } },
   { id: 'harvest', when: (s) => s.ripe > 0, remind: (s) => (s.plots === 0 ? (s.seeds > 0 ? 'Plant your Sunroot seeds by the fire first (Farm → Plant Sunroot).' : 'You need Sunroot seeds. Creatures sometimes drop them at night.')
@@ -59,25 +59,25 @@ export const QUESTS: Quest[] = [
   { id: 'hunt', giver: 'Wren', title: 'Defeat the night creatures', n: 15, event: 'kill',
     goal: (s) => Math.max(4, Math.min(15, Math.round(s.creaturesToNight4 * 0.85))), // done by the end of night 4
     noPin: true, intro: 'More monsters will be coming! Defeat them all!',
-    outro: 'The meadow creatures fear the sound of your keys now. You are ready to explore! West of here lies the Whispering Forest, full of tall elderwood trees.' },
+    outro: 'The creatures are afraid of you now! You are ready for the Whispering Forest.' },
   { id: 'forest', giver: 'Wren', title: 'Travel to the Whispering Forest', n: 1, event: 'travel', detail: 'forest', unlock: 'forest',
     guide: [{ tab: 'Camp', item: 'travel:forest', say: '🌲 Travel to the forest' }],
     giveTool: 'book',
-    intro: 'Take this Guide Book. It will tell you what to do wherever you go, just like we did here. Travel to the forest from the Camp tab. You will set up a new camp there.',
-    outro: 'Welcome to the Whispering Forest! A campfire and workbench are ready. Creatures come here at night too, so build a wall.' },
+    intro: 'Take this Guide Book. It will help you in new places. Go to the forest from the Camp tab.',
+    outro: 'Welcome to the forest! Your fire and bench are ready. Build a wall before night!' },
   { id: 'elder', giver: 'Guide Book', title: 'Chop 10 wood', n: 10, event: 'wood',
-    intro: 'Elderwood is dark and strong. Chop 10 elderwood.',
-    outro: 'Elderwood makes a much stronger wall than timber.' },
+    intro: 'Forest trees are big and strong. Chop 10 wood.',
+    outro: 'Elderwood walls are extra strong!' },
   { id: 'berries', giver: 'Guide Book', title: 'Pick 6 berries', n: 6, event: 'berries',
     guide: [{ tab: 'Gather', item: 'pick', say: '🫐 Pick berries' }],
     intro: 'Berry bushes grow here. Pick 6 berries. Berry Jam heals!',
     outro: 'Cook Berry Jam at the campfire (Craft tab) when you are hurt.' },
   { id: 'elderwall', giver: 'Guide Book', title: 'Build 4 Elderwood Wall sections', n: 4, event: 'build', detail: 'elder',
-    intro: 'Protect your forest camp. Build 4 Elderwood Wall sections (Build tab).',
+    intro: 'Build 4 Elderwood Wall pieces to keep your camp safe.',
     outro: 'Now that is a wall!' },
   { id: 'thorns', giver: 'Guide Book', title: 'Defeat 8 Thornsprites', n: 8, event: 'kill', detail: 'thornsprite',
-    intro: 'Thornsprites live in this forest. They zigzag, so watch closely! Defeat 8 of them.',
-    outro: 'The forest is calmer now. Deep below the eastern hills lie the Ember Caverns, and something old and winged sleeps beneath them. (Coming soon!)' },
+    intro: 'Thornsprites zigzag. Watch closely! Defeat 8 of them.',
+    outro: 'The forest is safe now. Something big sleeps in the caves below… (Coming soon!)' },
 ];
 
 const byId = (id: string) => QUESTS.find((q) => q.id === id)!;
