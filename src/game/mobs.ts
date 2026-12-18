@@ -30,6 +30,8 @@ export interface Mob {
   frozen?: boolean;   // tutorial: stands still
   ghost?: boolean;    // tutorial: walks through walls
   reach?: number;     // attack distance from the fire (default 2.2)
+  holdOnDefeat?: boolean; // tutorial: stays (word shown in gold) after defeat until kill() is called
+  held?: boolean;
   stuckT?: number; bestD?: number; clawing?: boolean;
 }
 
@@ -131,6 +133,7 @@ export class MobManager {
   /** Remove a creature instantly (e.g. a camp character defends you). */
   kill(m: Mob): void {
     if (m.dying) return;
+    m.held = false;
     if (this.locked === m) this.locked = null;
     m.dying = 0.35;
     m.label.remove();
@@ -159,11 +162,21 @@ export class MobManager {
   }
 
   /** Apply damage after a finished word. Returns true if the mob was defeated. */
+  /** True while the campfire is out: creature markers can't be seen. */
+  hidePointers = false;
+
   hit(mob: Mob, dmg: number, nextWord: () => string): boolean {
     mob.hp -= dmg;
     mob.flash = 0.15;
     const back = this.v.set(mob.x - this.camp.x, 0, mob.z - this.camp.z).normalize();
     mob.x += back.x * 1.2; mob.z += back.z * 1.2;
+    if (mob.hp <= 0.001 && mob.holdOnDefeat) { // keep it frozen with its gold word so a lesson can point at it
+      mob.held = true; mob.frozen = true; mob.noTarget = true; mob.flash = 0; // no stuck white glow
+      this.locked = null; // not "mid-word" any more (dialogs can show)
+      this.renderLabel(mob);
+      mob.label.classList.add('locked'); // but keep the gold border showing
+      return true;
+    }
     this.locked = null;
     if (mob.hp <= 0.001) {
       mob.dying = 0.35;
@@ -292,7 +305,7 @@ export class MobManager {
     const behind = this.v.z > 1;
     const onScreen = !behind && Math.abs(this.v.x) < 0.95 && Math.abs(this.v.y) < 0.92;
     m.label.style.display = onScreen ? '' : 'none';
-    m.pointer.style.display = onScreen ? 'none' : '';
+    m.pointer.style.display = onScreen || this.hidePointers ? 'none' : ''; // no fire, no markers
     if (onScreen) {
       m.label.style.transform = `translate(${(this.v.x * 0.5 + 0.5) * W}px, ${(-this.v.y * 0.5 + 0.5) * H}px) translate(-50%, -100%)`;
       return;

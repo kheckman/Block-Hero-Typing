@@ -51,7 +51,23 @@ Short, living record of decisions, status and next steps. Update every session.
 - Also done (2026-12-16, round 2): To-do tab in the action menu (lines are shortcuts), farming moved into the Camp tab, only actions possible in the current area, crops wait to ripen until the harvest lesson can start, no-tutorial players get quest lines as quick messages (no freezes) plus chevrons on Workbench/Pickaxe/Blade, bigger creature arrows (old arrow was stuck top-left by a CSS animation), game starts at the fire.
 - Done with step 1 (2026-12-16 feedback): camera tutorial (big centered 🎥 button, then "Keep the camera like this?" Yes/No), still camera eases in/out over the shoulder (also when standing at the fire; wide camp-centered view at night; zooms out while the Tab menu is open), morning to-do checklist, 💧/🧺 icons over crops, hint coaching while building the wall, centered nightfall warning (first one needs ENTER), centered health-bar lesson, stone always 1, particles never pause, no code-like tier-5 text, "Let's" wording, tutorial creatures reach the fire from past the workbench, skip-tutorial starts a true Day 1 (bench/pickaxe quests first; the first creature drops 3 seeds).
 
-## Next up (approved 2026-12-16)
+## Done 2026-12-17
+- Tutorial creatures: first one's gold word stays while Wren explains; Brannoc claims the second ("Leave this one to me!") and finishes it with "HYAH!".
+- Farming: 🌱 over the next 3 empty plots while holding seeds; ⏳ countdown over growing crops while farming (big on the plot being worked).
+- Walls: Stone only as "Upgrade to Stone" of an existing timber section.
+- Fire fuel: 10 wood max, full at dawn → empty at dusk; Add wood (Camp + night Fight tab, 1 wood = 2 fuel, short words); warnings earlier on easier modes; out = no creature markers + dark (Gentle: embers keep markers); gauge by the day timer. Lesson: Day 2 Brannoc explains, Night 2 it runs out on purpose, Brannoc relights, Wren promises to watch it.
+- Scripted playtests: harness (Playwright + dev-only window.__bht hook, time ×4, no rendering) with kid7/kid8/teen/adult profiles; lives in the cloud workspace, not the repo.
+
+## Done 2026-12-18 (owner decisions)
+- Moving to a new area: only axe, sword(s), Guide Book (and the camp's bench) come along; all supplies reset. One kind of each resource per area.
+- Old Axe from Wren in the tutorial (skip: given at start). Each area has its own axe and blade (Forest Axe, Forest Blade); the old axe is half speed on forest trees. Forest creatures +1 HP.
+- Stone never runs out: rocks regrow every morning. Berry bushes stay when picked; berries regrow 2 days later. No seeds in the forest.
+- Meadow farm = 2 rows of 4, dug from the start; nearest job first; harvest returns exactly 1 seed; creature seed drops stop once the rows can be filled.
+- Finished area: choose "Go now" or "Stay a little longer"; staying pauses leaderboard points until you move on (HUD shows "No points here").
+- Away from the meadow, all lines come from the Guide Book (no invisible NPCs); meadow-only hints hidden. Forest quests teach only what's new.
+- Wall all timber when finished → Brannoc suggests Upgrade to Stone. Word lists filtered for unsafe words/pairings.
+
+## Next up (approved 2026-12-16; items above are done)
 - Tutorial monsters: first creature's gold word stays while Wren explains; Brannoc claims the second as it walks in, then "HYAH!".
 - Farming: 🌱 over the next 3 empty plots (only while holding seeds); big countdown on the plot being worked, small rings on others (water/harvest/plant).
 - Walls: build Timber only; "Upgrade to Stone" action; drop the Elderwood Wall.

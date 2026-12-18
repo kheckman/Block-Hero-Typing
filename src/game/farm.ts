@@ -26,13 +26,39 @@ export class Farm {
   readonly plots: Plot[] = [];
   readonly cells: { x: number; z: number }[] = [];
   private meshes = new Map<string, THREE.Group>();
+  private emptyIcons: THREE.Sprite[] = [];
+  private visible = true;
+
+  /** Dig both rows (once you have seeds). Returns true if anything changed. */
+  dig(): boolean {
+    let changed = false;
+    for (const c of this.cells) {
+      const h = this.world.heightAt(c.x, c.z);
+      if (this.world.get(c.x, h + 1, c.z) === Block.Air && this.world.get(c.x, h, c.z) !== Block.Farmland) { this.world.edit(c.x, h, c.z, Block.Farmland); changed = true; }
+    }
+    return changed;
+  }
+
+  /** 🌱 over the next few empty plots (only while you have seeds to plant). */
+  showEmpty(on: boolean, n = 3): void {
+    if (!this.emptyIcons.length) for (let i = 0; i < n; i++) {
+      const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: iconTexture('🌱'), depthTest: false }));
+      s.scale.set(0.55, 0.55, 1); s.renderOrder = 5; s.visible = false;
+      this.scene.add(s); this.emptyIcons.push(s);
+    }
+    const taken = new Set(this.plots.map((p) => this.key(p.x, p.z)));
+    const dug = (c: { x: number; z: number }) => this.world.get(c.x, this.world.heightAt(c.x, c.z), c.z) === Block.Farmland;
+    const free = on && this.visible ? this.cells.filter((c) => !taken.has(this.key(c.x, c.z)) && dug(c)).slice(0, n) : [];
+    this.emptyIcons.forEach((s, i) => {
+      const c = free[i];
+      s.visible = !!c;
+      if (c) { s.position.set(c.x + 0.5, this.world.heightAt(c.x, c.z) + 1.9, c.z + 0.5); s.userData.baseY = s.position.y; }
+    });
+  }
 
   constructor(private scene: THREE.Scene, private world: VoxelWorld, cx: number, cz: number, saved?: Plot[]) {
-    for (let dx = -3; dx <= 3; dx++) for (let dz = -3; dz <= 3; dz++) {
-      if (Math.max(Math.abs(dx), Math.abs(dz)) !== 3) continue;
-      if (dx === 0 && dz === 3) continue; // keep the path to the gate clear
-      this.cells.push({ x: cx + dx, z: cz + dz });
-    }
+    // Two straight rows of 4 beside the fire (no walking around the ring). Dug when farming starts (see dig()).
+    for (const dz of [-3, -2]) for (let dx = -3; dx <= 0; dx++) this.cells.push({ x: cx + dx, z: cz + dz });
     for (const p of saved ?? []) { this.plots.push({ ...p }); this.sync(p); }
   }
 
@@ -47,11 +73,13 @@ export class Farm {
   }
 
   /** Next plot for one specific job. */
-  nextFor(action: FarmTask['action'], seeds: number): FarmTask | null {
-    if (action === 'harvest') { const p = this.plots.find((q) => q.stage >= RIPE); return p ? { plot: p, action } : null; }
-    if (action === 'water') { const p = this.plots.find((q) => q.stage < RIPE && !q.watered); return p ? { plot: p, action } : null; }
+  nextFor(action: FarmTask['action'], seeds: number, from?: { x: number; z: number }): FarmTask | null {
+    // Closest job first (not the order plants changed), so you don't zig-zag across the farm.
+    const near = <T extends { x: number; z: number }>(l: T[]) => (from ? [...l].sort((a, b) => (a.x - from.x) ** 2 + (a.z - from.z) ** 2 - ((b.x - from.x) ** 2 + (b.z - from.z) ** 2)) : l);
+    if (action === 'harvest') { const p = near(this.plots.filter((q) => q.stage >= RIPE))[0]; return p ? { plot: p, action } : null; }
+    if (action === 'water') { const p = near(this.plots.filter((q) => q.stage < RIPE && !q.watered))[0]; return p ? { plot: p, action } : null; }
     if (seeds <= 0) return null;
-    const free = this.cells.find((c) => !this.plotAt(c.x, c.z) && this.usable(c.x, c.z));
+    const free = near(this.cells.filter((c) => !this.plotAt(c.x, c.z) && this.usable(c.x, c.z)))[0];
     return free ? { plot: free, action } : null;
   }
 
@@ -84,7 +112,7 @@ export class Farm {
     } else {
       const p = t.plot as Plot;
       out.sunroot = 2 + (Math.random() < 0.4 ? 1 : 0);
-      out.seeds = 1 + (Math.random() < 0.2 ? 1 : 0); // never soft-lock food
+      out.seeds = 1; // exactly one to replant (the rows stay full, no extra seeds)
       this.plots.splice(this.plots.indexOf(p), 1);
       this.sync(p, true);
     }
@@ -105,11 +133,12 @@ export class Farm {
 
   get ripeCount() { return this.plots.filter((p) => p.stage >= RIPE).length; }
 
-  setVisible(v: boolean): void { for (const g of this.meshes.values()) g.visible = v; }
+  setVisible(v: boolean): void { this.visible = v; for (const g of this.meshes.values()) g.visible = v; if (!v) this.showEmpty(false); }
 
   /** Bob the floating 💧 / 🧺 icons over crops that need something. */
   animate(t: number): void {
     for (const g of this.meshes.values()) { const n = g.getObjectByName('need'); if (n?.visible) n.position.y = 1.3 + Math.sin(t / 300 + g.position.x) * 0.12; }
+    for (const s of this.emptyIcons) if (s.visible) s.position.y = (s.userData.baseY ?? s.position.y) + Math.sin(t / 300 + s.position.x) * 0.12;
   }
 
   private sync(p: Plot, remove = false): void {

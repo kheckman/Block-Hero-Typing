@@ -33,6 +33,10 @@ export const ADAPTIVE_STARTS: { icon: string; label: string; blurb: string; tier
 
 export interface SaveData {
   version: 1;
+  /** Campfire fuel, 0..10 wood. */
+  fireFuel?: number;
+  /** Picked berry bushes: "area:x,z" → day picked (berries regrow 2 days later). */
+  bushPicked?: Record<string, number>;
   /** Day 1 tutorial finished (or skipped). The real run starts on Day 2. */
   tutorialDone?: boolean;
   seenLevelUp?: boolean;

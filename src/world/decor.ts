@@ -124,9 +124,9 @@ export class Fireflies {
 export class BerryDots {
   private mesh: THREE.InstancedMesh | null = null;
   constructor(private scene: THREE.Scene) {}
-  build(world: VoxelWorld): void {
+  build(world: VoxelWorld, picked: (b: { x: number; z: number }) => boolean = () => false): void {
     if (this.mesh) { this.scene.remove(this.mesh); this.mesh.dispose(); }
-    const live = world.bushes.filter((b) => world.get(b.x, b.base, b.z) === Block.Leaves);
+    const live = world.bushes.filter((b) => world.get(b.x, b.base, b.z) === Block.Leaves && !picked(b)); // picked bushes stay, berries regrow
     const m = new THREE.InstancedMesh(new THREE.BoxGeometry(0.16, 0.16, 0.16), new THREE.MeshLambertMaterial({ color: 0xd6304a }), live.length * 5);
     const mat = new THREE.Matrix4();
     let i = 0;

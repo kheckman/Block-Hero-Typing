@@ -7,7 +7,7 @@ export interface WallMaterial { id: 'timber' | 'stone' | 'elder'; name: string; 
 
 export const MATERIALS: WallMaterial[] = [
   { id: 'timber', name: 'Timber Wall', block: Block.Plank, cost: { wood: 2 }, hp: 2 },
-  { id: 'stone', name: 'Stone Wall', block: Block.Brick, cost: { stone: 2 }, hp: 5 },
+  { id: 'stone', name: 'Upgrade to Stone', block: Block.Brick, cost: { stone: 2 }, hp: 5 }, // turns a timber section into stone
   { id: 'elder', name: 'Elderwood Wall', block: Block.ElderWall, cost: { wood: 3 }, hp: 4 },
 ];
 
@@ -31,6 +31,12 @@ export function nextWallCell(world: VoxelWorld, plan: WallCell[]): WallCell | nu
     const b = world.get(c.x, y, c.z);
     if (b === Block.Air) return c;
   }
+  return null;
+}
+
+/** First timber section that can be upgraded to stone. */
+export function nextUpgradeCell(world: VoxelWorld, plan: WallCell[]): WallCell | null {
+  for (const c of plan) if (!c.gate && world.get(c.x, world.heightAt(c.x, c.z) + 1, c.z) === Block.Plank) return c;
   return null;
 }
 
