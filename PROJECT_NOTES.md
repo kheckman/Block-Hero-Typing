@@ -67,6 +67,22 @@ Short, living record of decisions, status and next steps. Update every session.
 - Away from the meadow, all lines come from the Guide Book (no invisible NPCs); meadow-only hints hidden. Forest quests teach only what's new.
 - Wall all timber when finished → Brannoc suggests Upgrade to Stone. Word lists filtered for unsafe words/pairings.
 
+## Next up (owner notes 2026-12-18) — items 1–12 DONE 2026-12-18
+1. Farm plots: no pre-dug rows; a square turns to farmland only when you plant on it (still the 2 rows of 4).
+2. Fire: out during the day → "Make sure you add more fuel before nightfall!"; 0 fuel at the 30 s warning → reminder to add wood; night starts with no fuel → "We can't see! Light the fire!"; while out at night only Fight / Add wood / Back to campfire work, anything else → "We can't see to do that, light the fire!"
+3. To-do: "Upgrade the wall" only after Brannoc's tip or after the player upgraded a section on their own.
+4. Bug: one crop short of a full farm and no seed comes. Fix (owner): while the rows aren't full, each creature has a 25% chance to drop a seed.
+5. Bug: can't fight until back at camp while creatures approach. Fix: typing works from anywhere at night.
+6. Still camera: a long walk (≈3.5 s+) from a close-up goes to the overview right away (no staring at the ground).
+7. Forest: hide meadow things everywhere (Sunroot/Roast, Sunroot seeds, Seeds stack, meadow actions).
+8. Still camera overview: check its view too (forest canopy); try other angles/heights and fade to a clear one.
+9. Auto-aim: once locked, stay on that creature until it's defeated (all its phrases); only typing another creature's first letter switches.
+10. Guide Book: no transition lines (e.g. "Now that is a wall!"); forest quests only for new things (Forest Axe, berries, Thornsprites) — no blade/wall/chop/pickaxe tutorials.
+11. One reminder after a forest night without the Forest Blade, only when you can craft it.
+12. One-time crafts (tools): after making it, switch back to the campfire action (no "Already made" line).
+13. NEXT: Journey between areas (approved, incl. chests + fact signs): straight path meadow→forest, Follow cam (FPV later), 1 typed letter = 1 step of short travel sentences, length ≈ one day + one night sized to typing speed; fallen logs / rocks block the path (chop/mine, no loot; more for better typists); night: still creatures on the path to type away (never attack); 🎁 chests off the path (type the glowing word for stars or a small head start); 🪧 fact signs every ~20% (one-line kid-safe nature facts, read-aloud); arrive straight into the new camp.
+- Forest teaching (owner): on arrival the Guide Book says what's different (tall tough trees, berry bushes, stronger creatures) and suggests better tools; upgrades (Forest Axe, Pickaxe, Forest Blade) are To-do items; only new mechanics get lessons (berries); Thornsprites stay the forest goal.
+
 ## Next up (approved 2026-12-16; items above are done)
 - Tutorial monsters: first creature's gold word stays while Wren explains; Brannoc claims the second as it walks in, then "HYAH!".
 - Farming: 🌱 over the next 3 empty plots (only while holding seeds); big countdown on the plot being worked, small rings on others (water/harvest/plant).

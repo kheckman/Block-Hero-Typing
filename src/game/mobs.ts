@@ -205,7 +205,7 @@ export class MobManager {
   /** Auto-target: lock the nearest creature, but never while a word is partly typed. */
   private autoLock(): void {
     if (!this.autoTarget) return;
-    if (this.locked && this.locked.session.pos > 0) return;
+    if (this.locked && !this.locked.dying && this.mobs.includes(this.locked) && !this.locked.noTarget) return; // stay on it until it's defeated
     const alive = this.alive.filter((m) => !m.noTarget);
     if (!alive.length) return;
     const near = alive.reduce((a, b) => (this.distToCamp(b) < this.distToCamp(a) ? b : a));
