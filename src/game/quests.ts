@@ -28,6 +28,8 @@ export interface Quest {
   when?: (s: QuestState) => boolean;
   /** Menu walkthrough shown when the quest starts: freeze, big TAB key, then guided keys. */
   guide?: { tab: string; item?: string; say?: string }[];
+  /** Count only what happens after the quest starts (others also count what you already did in this area). */
+  fresh?: boolean;
 }
 
 export const QUESTS: Quest[] = [
@@ -56,7 +58,7 @@ export const QUESTS: Quest[] = [
       : 'Your Sunroot is growing. Keep it watered until the orange tops show.'), guide: [{ tab: 'Farm', item: 'harvest', say: '🧺 Harvest' }], giver: 'Pip', title: 'Harvest 3 Sunroot', n: 3, event: 'harvest',
     intro: 'Your Sunroot is ripe! See the orange tops? Let’s harvest it!',
     outro: 'Roast them at the fire (Craft → Roast Sunroot) — they heal you right up!', reward: { seeds: 2 } },
-  { id: 'hunt', giver: 'Wren', title: 'Defeat the night creatures', n: 15, event: 'kill',
+  { id: 'hunt', fresh: true, giver: 'Wren', title: 'Defeat the night creatures', n: 15, event: 'kill',
     goal: (s) => Math.max(4, Math.min(15, Math.round(s.creaturesToNight4 * 0.85))), // done by the end of night 4
     noPin: true, intro: 'More monsters will be coming! Defeat them all!',
     outro: 'The creatures are afraid of you now! You are ready for the Whispering Forest.' },
@@ -70,7 +72,7 @@ export const QUESTS: Quest[] = [
     intro: 'Berry bushes grow here. Pick 6 berries. They grow back in 2 days. Berry Jam heals!',
     outro: 'Cook Berry Jam at the campfire (Craft tab) when you are hurt.' },
   { id: 'thorns', giver: 'Guide Book', title: 'Defeat 8 Thornsprites', n: 8, event: 'kill', detail: 'thornsprite',
-    intro: 'Watch out for Thornsprites: they zigzag! Defeat 8 of them.',
+    intro: 'Thornsprites come out at night. Defeat 8 of them.',
     outro: 'The forest is safe now. Something big sleeps in the caves below… (Coming soon!)' },
 ];
 
@@ -84,15 +86,17 @@ export const SKIP_QUESTS: Quest[] = [
     guide: [{ tab: 'Craft', item: 'craft:pickaxe', say: '⛏️ Pickaxe' }],
     intro: 'Make a Pickaxe so you can mine stone.', outro: 'Now you can mine rocks!' },
   byId('blade'), byId('wall'),
-  { ...byId('plant'), gift: undefined, when: (s) => s.seeds > 0, intro: 'A creature dropped some Sunroot seeds! Plant them by the fire.' },
+  { ...byId('plant'), gift: undefined, when: (s) => s.seeds > 0 || s.plots > 0, intro: 'A creature dropped some Sunroot seeds! Plant them by the fire.' },
   ...QUESTS.filter((q) => !['plant', 'blade', 'wall'].includes(q.id)),
 ];
 
-export interface QuestSave { idx: number; progress: number; n?: number; skip?: boolean }
+export interface QuestSave { idx: number; progress: number; n?: number; skip?: boolean; totals?: Record<string, number> }
 
 export class QuestLog {
   idx: number;
   progress: number;
+  /** Everything done in this area so far, by event (and event:detail), so early work still counts. */
+  totals: Record<string, number>;
   started = false;
   /** Goal for the current quest (from goal() at start, else the quest's n). */
   goalN: number | null = null;
@@ -108,6 +112,7 @@ export class QuestLog {
     this.list = (saved ? !!saved.skip : skipped) ? SKIP_QUESTS : QUESTS; // older saves keep the original order
     this.idx = saved?.idx ?? 0;
     this.progress = saved?.progress ?? 0;
+    this.totals = { ...(saved?.totals ?? {}) };
     // A loaded quest without a start condition is already under way.
     this.started = !!saved && !this.list[this.idx]?.when;
     this.goalN = saved?.n ?? null;
@@ -131,16 +136,31 @@ export class QuestLog {
 
   emit(e: QuestEvent, n = 1, detail?: string): void {
     const q = this.current;
+    this.totals[e] = (this.totals[e] ?? 0) + n;
+    if (detail) this.totals[`${e}:${detail}`] = (this.totals[`${e}:${detail}`] ?? 0) + n;
     if (!q || q.event !== e || (q.detail && q.detail !== detail)) return;
     this.progress += n;
+  }
+
+  /** New area: what you did in the last one no longer counts. */
+  resetTotals(): void { this.totals = {}; }
+
+  /** Progress toward a quest: state-based, fresh (since it started), or everything done here so far. */
+  private count(q: Quest, s: QuestState): number {
+    if (q.has) return q.has(s);
+    if (q.fresh || !q.event) return this.progress;
+    return Math.max(this.progress, this.totals[q.detail ? `${q.event}:${q.detail}` : q.event] ?? 0);
   }
 
   /** Check completion (call after events and periodically). */
   check(s: QuestState): void {
     const q = this.current;
     if (!q || !this.ready()) return;
-    if (!this.started) { if (q.when && q.when(s)) this.begin(q); return; } // waiting for its moment
-    const p = q.has ? q.has(s) : this.progress;
+    if (!this.started) { // waiting for its moment (or already done before it came up)
+      if ((q.when && q.when(s)) || (!q.fresh && this.count(q, s) >= q.n)) this.begin(q);
+      return;
+    }
+    const p = this.count(q, s);
     if (p < (this.goalN ?? q.n)) return;
     this.onSay(q.giver, q.outro, 'outro');
     if (q.reward) this.onReward(q.reward);
@@ -160,9 +180,9 @@ export class QuestLog {
     const q = this.current;
     if (!q) return '📜 All quests done — new adventures coming soon!';
     const n = this.goalN ?? q.n;
-    const p = Math.min(n, q.has ? q.has(s) : this.progress);
+    const p = Math.min(n, this.count(q, s));
     return `📜 ${q.title} <b>${q.status ? q.status(s) : `${p}/${n}`}</b> <small>· ${q.giver}</small>`;
   }
 
-  toJSON(): QuestSave { return { idx: this.idx, progress: this.progress, n: this.goalN ?? undefined, skip: this.list === SKIP_QUESTS || undefined }; }
+  toJSON(): QuestSave { return { idx: this.idx, progress: this.progress, n: this.goalN ?? undefined, skip: this.list === SKIP_QUESTS || undefined, totals: this.totals }; }
 }

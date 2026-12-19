@@ -7,10 +7,11 @@ export interface Settings {
   camTightness: number;  // 1 (loose, lazy turns) .. 10 (tight, snappy)
   menuPauses: boolean;   // Tab menu pauses the game
   promptMiddle: boolean; // words to type near the middle of the screen (else at the bottom)
+  zoom: number;          // still camera: the player's mouse-wheel zoom (1 = normal), used for every later shot
 }
 
 const KEY = 'bht.settings.v3';
-const DEFAULTS: Settings = { autoTarget: true, cameraFollow: false, camMode: 'still', camTightness: 1, menuPauses: true, promptMiddle: true };
+const DEFAULTS: Settings = { autoTarget: true, cameraFollow: false, camMode: 'still', camTightness: 1, menuPauses: true, promptMiddle: true, zoom: 1 };
 
 export function loadSettings(): Settings {
   try {

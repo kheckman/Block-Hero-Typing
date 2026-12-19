@@ -1,10 +1,11 @@
 // Phase 2: start menu over a live world, save/resume, chop/mine/craft by day, typed combat by night.
 import * as THREE from 'three';
-import { VoxelWorld, Block, type Tree } from './world/voxel';
+import { VoxelWorld, Block, hash3, valueNoise, isTreePart, type Tree } from './world/voxel';
+import { say, VOICE_LINES, type VoiceId } from './ui/voice';
 import { createScene } from './world/scene';
 import { TypingSession, type SessionStats } from './typing/engine';
 import { SkillModel, TIERS, type TierId } from './typing/adaptive';
-import { promptFor, phraseFor, type Activity } from './typing/content';
+import { promptFor, phraseFor, focusWord, type Activity } from './typing/content';
 import { Hud } from './ui/hud';
 import { showStartMenu, type RunSetup } from './ui/menu';
 import { DIFFICULTIES, LEARN_STAGES, loadSave, writeSave, type SaveData, type Difficulty } from './game/save';
@@ -315,7 +316,7 @@ function startGame(env: Env, setup: RunSetup, save: SaveData | null, intro = '')
         await dialogChain;
         await waitFor(() => !paused && !menuOpen && frozen === 0 && !midWord() && !cycle.isNight);
         const go = await askChoice('Go to the Whispering Forest now?', ['🌲 Go now', '🏕️ Stay a little longer']);
-        if (go === 0) { await enterArea('forest', true); return; }
+        if (go === 0) { await runJourney('forest'); return; }
         hud.centerNote('⭐ No points while you stay. Go to the forest to earn points again! (Camp → Travel)', 6000);
       })();
       return;
@@ -377,6 +378,7 @@ function startGame(env: Env, setup: RunSetup, save: SaveData | null, intro = '')
   const clock = new ActiveClock(save?.activeMs ?? 0);
   const cycle = new DayNight(save?.dayT ?? 0, save?.day ?? 1);
   let hp = save?.hp ?? MAX_HP;
+  let inJourney = false; // set while walking between areas (declared early: persist() runs during setup)
   let momentum = 0; // error-free word streak, capped at 5
   let kills = 0;
   const runId = save?.runId ?? crypto.randomUUID();
@@ -388,7 +390,7 @@ function startGame(env: Env, setup: RunSetup, save: SaveData | null, intro = '')
 
   /** Score one finished task: stars popup + points. */
   /** A newer area is open but you're still here: leaderboard points wait until you move on. */
-  const pointsPaused = () => AREA_ORDER.some((a) => unlocked.has(a) && AREA_ORDER.indexOf(a) > AREA_ORDER.indexOf(area));
+  const pointsPaused = () => !inJourney && AREA_ORDER.some((a) => unlocked.has(a) && AREA_ORDER.indexOf(a) > AREA_ORDER.indexOf(area));
   function score(base: number, st: SessionStats): void {
     if (tut || pointsPaused()) return; // Day 1 tutorial doesn't count; staying behind pauses points
     const target = TIERS[skill.tier].targetWpm;
@@ -478,17 +480,27 @@ function startGame(env: Env, setup: RunSetup, save: SaveData | null, intro = '')
     return -1;
   }
 
+  /** Of the closest few (sorted by straight distance), the one with the shortest walk — so with the wall up, trips out of camp head to what's nearest the gate. */
+  function shortestWalk(from: { x: number; z: number }, list: Tree[]): Tree | null {
+    let best: Tree | null = null, bestLen = Infinity;
+    for (const t of list.slice(0, 10)) {
+      if (best && Math.hypot(t.x - from.x, t.z - from.z) > bestLen) break; // even a straight line is longer
+      const path = grid.find(from, sides(t.x, t.z));
+      if (path && path.length < bestLen) { best = t; bestLen = path.length; }
+    }
+    return best;
+  }
   /** Closest node to the character that it can actually walk to. */
   function nearest(m: Mode): Tree | null {
     const b = blockFor(m);
     const from = player.cell;
     const d = (t: Tree) => (t.x - from.x) ** 2 + (t.z - from.z) ** 2;
     const list = nodesFor(m).filter((t) => topOf(t, b) >= 0).sort((a, c) => d(a) - d(c));
-    for (const t of list.slice(0, 10)) if (grid.find(from, sides(t.x, t.z))) return t;
-    return null;
+    return shortestWalk(from, list);
   }
 
   function persist(force = false): void {
+    if (inJourney) return; // nothing is saved mid-trip (you'd restart it from camp)
     const data: SaveData = {
       area, areas: [...unlocked], areaEdits: { ...areaEdits, [area]: [...world.edits] },
       version: 1, typingMode: setup.typingMode, learnStage: setup.learnStage, tutorialDone, skipGuides, seenLevelUp, lessons: [...lessons], runId, keystrokes, seed: env.seed, difficulty, lettersOnly, edits: area === 'meadow' ? [...world.edits] : (areaEdits.meadow ?? save?.edits ?? []), inventory: inv, tools: [...tools],
@@ -537,8 +549,7 @@ function startGame(env: Env, setup: RunSetup, save: SaveData | null, intro = '')
     const from = player.cell;
     const d = (t: Tree) => (t.x - from.x) ** 2 + (t.z - from.z) ** 2;
     const list = world.trees.filter((t) => topOf(t, world.gen.log) < 0 && !nursery.has(t.x, t.z)).sort((a, c) => d(a) - d(c));
-    for (const t of list.slice(0, 10)) if (grid.find(from, sides(t.x, t.z))) return t;
-    return null;
+    return shortestWalk(from, list);
   }
 
   /** Arrow keys / WASD: pick another tree or rock in that screen direction. */
@@ -796,7 +807,8 @@ function startGame(env: Env, setup: RunSetup, save: SaveData | null, intro = '')
       t.push({ label: '🧺 Harvest ripe crops', done: farm.ripeCount === 0, act: 'harvest' });
     }
     if (area === 'meadow' && inv.treeseed > 0 && nearestStump() && (!treeLessonDone() || standingTrees() === 0)) t.push({ label: '🌳 Replant trees', done: false, act: 'tree' });
-    if (hp < MAX_HP && inv.sunroot > 0) t.push({ label: '❤️ Eat to heal up', done: false, act: 'craft:roast' });
+    if (hp < MAX_HP && area === 'meadow' && inv.sunroot > 0) t.push({ label: '❤️ Eat to heal up', done: false, act: 'craft:roast' });
+    if (hp < MAX_HP && area === 'forest' && inv.berries >= 3) t.push({ label: '❤️ Eat Berry Jam to heal up', done: false, act: 'craft:jam' });
     return t;
   }
   /** Every morning: what can (or still needs to) be done today. */
@@ -968,6 +980,7 @@ function startGame(env: Env, setup: RunSetup, save: SaveData | null, intro = '')
   }
 
   function render(): void {
+    if (inJourney) return; // the trip draws its own HUD
     const shown = fighting() ? (mobs.locked?.session ?? session) : session;
     // First quest: a big key cap shows the next letter to type.
     const coach = tutCoach && (fighting() ? !!mobs.locked : player.arrived && !blocked());
@@ -1070,6 +1083,7 @@ function startGame(env: Env, setup: RunSetup, save: SaveData | null, intro = '')
     ] });
     const forestThing = (id: string) => ((id === 'jam' || id === 'elder') && area !== 'forest' && !(id === 'jam' && inv.berries > 0))
       || (id === 'roast' && area !== 'meadow')
+      || ((id === 'timber' || id === 'stone') && area !== 'meadow') // each area builds its own wall
       || (!!RECIPES.find((rc) => rc.id === id)?.area && RECIPES.find((rc) => rc.id === id)!.area !== area)
       || (tools.has(id) && !!RECIPES.find((rc) => rc.id === id)?.tool); // made it already: hide
     tabs.push({ name: 'Craft', icon: '🔨', items: RECIPES.map((rc, i) => ({
@@ -1092,7 +1106,7 @@ function startGame(env: Env, setup: RunSetup, save: SaveData | null, intro = '')
     if (!nightActive()) tabs.push({ name: 'Camp', icon: '🔥', items: [
       { id: 'fuel', icon: '🪵', label: 'Add wood to the fire', detail: `Fire ${Math.round(fuel)}/${FUEL_MAX} · 1 wood each · keeps creature markers showing`, why: blockedFor('fuel'), current: cur('fuel'),
         attn: fuel <= FUEL_WARN[difficulty] && !blockedFor('fuel'), need: inv.wood < 1 ? 'wood' : undefined },
-      { id: 'idle', icon: '🔥', label: area === 'meadow' ? 'Go back to the campfire' : 'Wait at the waystone', detail: area === 'meadow' ? 'Stand by the fire with Wren, Brannoc and Pip.' : 'The middle of this area.', current: cur('idle') },
+      { id: 'idle', icon: '🔥', label: 'Go back to the campfire', detail: area === 'meadow' ? 'Stand by the fire with Wren, Brannoc and Pip.' : 'Stand by your camp fire.', current: cur('idle') },
       ...AREA_ORDER.filter((a) => unlocked.has(a) && AREA_ORDER.indexOf(a) > AREA_ORDER.indexOf(area)).map((a) => ({ // forward only
         id: `travel:${a}`, icon: AREAS[a].icon, label: `Travel to ${AREAS[a].name}`, detail: AREAS[a].blurb,
         why: cycle.isNight ? 'Not at night.' : null, attn: quests.current?.id === 'forest' && a === 'forest',
@@ -1129,7 +1143,7 @@ function startGame(env: Env, setup: RunSetup, save: SaveData | null, intro = '')
     }
     if (nightActive() && fireOut() && !['fight', 'fuel', 'idle'].includes(choice)) { npcSay('We can’t see to do that. Light the fire!'); return; }
     quests.emit('menu');
-    if (choice.startsWith('travel:')) { await enterArea(choice.slice(7) as AreaId, true); return; }
+    if (choice.startsWith('travel:')) { await runJourney(choice.slice(7) as AreaId); return; } // walk there
     if (choice === 'fight') nightCraft = false;
     else {
       const [m, arg] = choice.split(':');
@@ -1242,7 +1256,17 @@ function startGame(env: Env, setup: RunSetup, save: SaveData | null, intro = '')
   // ----- Still camera. Rules (see PROJECT_NOTES): a shot changes only by a fade or a small re-aim (≤ 15°);
   // no view lasts under ~2 s; re-aims finish as the hero arrives; no turning while working; menus/pause hold still.
   const wideCenter = new THREE.Vector3();
-  let wideYaw = 0, wideDist = 22, closeDist = 6;
+  let wideYaw = 0;
+  // Every still-camera shot starts from the player's own mouse-wheel zoom (and stays as near it as a clear view allows).
+  const zk = () => THREE.MathUtils.clamp(settings.zoom ?? 1, 0.45, 2);
+  const closeWant = () => THREE.MathUtils.clamp(6 * zk(), 3, 12);
+  const wideWant = () => THREE.MathUtils.clamp(22 * zk(), 10, 44);
+  /** Distances to try, nearest the wanted one first. */
+  const nearFirst = (want: number, lo: number, hi: number, step: number) => {
+    const out: number[] = [];
+    for (let d = lo; d <= hi + 1e-6; d += step) out.push(d);
+    return out.sort((a, b) => Math.abs(a - want) - Math.abs(b - want));
+  };
   type Shot = 'wide' | 'close' | 'night';
   let shot: Shot = 'wide', wantFor = 0, camFading = false, shotStart = 0, holdEdge = false;
   const HERO_SPEED = 4; // blocks per second (player.ts)
@@ -1255,7 +1279,7 @@ function startGame(env: Env, setup: RunSetup, save: SaveData | null, intro = '')
   const camFadeEl = document.createElement('div');
   camFadeEl.className = 'camfade';
   hudRoot.prepend(camFadeEl);
-  function wideGoal(out: THREE.Vector3, dist = wideDist, pitch = 0.8, center = wideCenter): THREE.Vector3 {
+  function wideGoal(out: THREE.Vector3, dist = wideWant(), pitch = 0.8, center = wideCenter): THREE.Vector3 {
     return out.set(-Math.sin(wideYaw) * dist * Math.cos(pitch), Math.sin(pitch) * dist, -Math.cos(wideYaw) * dist * Math.cos(pitch)).add(center);
   }
   /** Where the hero will be working: where they stand, or the end of the walk they are on. */
@@ -1274,9 +1298,9 @@ function startGame(env: Env, setup: RunSetup, save: SaveData | null, intro = '')
     const offs = [0.6, -0.6, 1.1, -1.1, 1.6, -1.6, 0.25, -0.25, 2.2, -2.2];
     const wrap = (a: number) => Math.abs(Math.atan2(Math.sin(a), Math.cos(a)));
     if (keepNear) offs.sort((p, q) => wrap(yaw + p - curYaw) - wrap(yaw + q - curYaw));
-    for (const pitch of [CAM_PITCH, 0.3]) {
-      for (const off of offs) {
-        for (let d = Math.min(closeDist, 8); d >= 3.5; d -= 0.5) {
+    for (const d of nearFirst(closeWant(), 3, 12, 0.5)) { // as close to the player's zoom as a clear view allows
+      for (const pitch of [CAM_PITCH, 0.3]) {
+        for (const off of offs) {
           if (!clearAt(yaw + off, d, pitch)) continue;
           const cy = yaw + off;
           outPos.set(-Math.sin(cy) * d * Math.cos(pitch), Math.sin(pitch) * d, -Math.cos(cy) * d * Math.cos(pitch)).add(followGoal);
@@ -1315,7 +1339,7 @@ function startGame(env: Env, setup: RunSetup, save: SaveData | null, intro = '')
   function clearOverview(center: THREE.Vector3, dist: number, pitches: number[]): void {
     const hero = camTmp2.copy(player.root.position); hero.y += 1.2;
     const base = wideYaw;
-    for (const pitch of pitches) for (const off of [0, 0.8, -0.8, 1.6, -1.6, Math.PI]) for (const d of [dist, dist * 0.75]) {
+    for (const d of [dist, dist * 0.85, dist * 1.15, dist * 0.7, dist * 1.3]) for (const pitch of pitches) for (const off of [0, 0.8, -0.8, 1.6, -1.6, Math.PI]) {
       wideYaw = base + off;
       wideGoal(camPos, d, pitch, center);
       if (rayClear(camPos, center.clone().setY(center.y + 1)) && rayClear(camPos, hero)) return;
@@ -1331,12 +1355,12 @@ function startGame(env: Env, setup: RunSetup, save: SaveData | null, intro = '')
     if (kind === 'night') {
       // Night: high and wide, centered on camp, so creatures can be seen coming from every side.
       camLook.set(camp.x + 0.5, camp.y, camp.z + 0.5);
-      clearOverview(camLook, Math.max(wideDist, 30), [1.05, 1.25, 1.45]);
+      clearOverview(camLook, THREE.MathUtils.clamp(30 * zk(), 14, 45), [1.05, 1.25, 1.45]);
     } else if (kind === 'wide') {
       wideCenter.copy(player.root.position);
       if (Math.hypot(wideCenter.x - camp.x, wideCenter.z - camp.z) < 9) wideCenter.set(camp.x + 0.5, camp.y, camp.z + 0.5);
       camLook.copy(wideCenter);
-      clearOverview(wideCenter, wideDist, [0.8, 1.05, 1.3]);
+      clearOverview(wideCenter, wideWant(), [0.8, 1.05, 1.3]);
     }
     shot = kind;
     testLog('shot', kind);
@@ -1472,8 +1496,7 @@ function startGame(env: Env, setup: RunSetup, save: SaveData | null, intro = '')
     e.preventDefault();
     if (settings.camMode !== 'follow') {
       const k = e.deltaY > 0 ? 1.1 : 0.9;
-      if (shot === 'close') closeDist = THREE.MathUtils.clamp(closeDist * k, 3, 12); // kept for later close shots
-      else wideDist = THREE.MathUtils.clamp(wideDist * k, 10, 40);
+      settings.zoom = THREE.MathUtils.clamp(zk() * k, 0.45, 2); saveSettings(settings); // every later shot uses it
       // Zoom straight in/out along the view (no slide, no re-aim).
       const off = camTmp.copy(camPos).sub(aim);
       const nd = THREE.MathUtils.clamp(off.length() * k, 3, 45);
@@ -1509,6 +1532,7 @@ function startGame(env: Env, setup: RunSetup, save: SaveData | null, intro = '')
       return;
     }
     if (paused) return;
+    if (journey) { journeyKey(e); return; }
     if (import.meta.env.DEV && e.key === 'F4') { // dev only: unlock the forest and go there
       e.preventDefault();
       if (!unlocked.has('forest')) unlockArea('forest');
@@ -1603,6 +1627,12 @@ function startGame(env: Env, setup: RunSetup, save: SaveData | null, intro = '')
     }),
     act: (id: string) => applyChoice(id),
     goArea: async (a: AreaId) => { unlockArea(a); await enterArea(a, false); },
+    unlock: (a: AreaId) => unlockArea(a),
+    jget: () => journey ? {
+      p: journeyProgress(), ws: journey.ws, cur: journey.cur?.kind ?? null, chestOn: !!journey.chestOn,
+      word: journeyActive()?.target.slice(journeyActive()!.pos) ?? '',
+      chest: nearChest()?.word ?? null, z: player.root.position.z, letters: journey.letters,
+    } : null,
     dawn: () => regrowAtDawn(),
     say: () => [...(TEST?.events ?? [])].filter((e) => e.kind === 'say').slice(-5),
   });
@@ -1851,7 +1881,7 @@ function startGame(env: Env, setup: RunSetup, save: SaveData | null, intro = '')
   fadeEl.className = 'fade';
   hudRoot.appendChild(fadeEl);
   /** Swap the world to another area (its own map and saved changes). */
-  async function enterArea(to: AreaId, fade = true): Promise<void> {
+  async function enterArea(to: AreaId, fade = true, keepPos = false): Promise<void> {
     if (to === area) return;
     if (fade) { fadeEl.classList.add('on'); await sleep(450); }
     areaEdits[area] = [...world.edits];
@@ -1878,10 +1908,13 @@ function startGame(env: Env, setup: RunSetup, save: SaveData | null, intro = '')
     nursery.setVisible(home);
     (scene.fog as THREE.Fog).near = world.sx * A.fog[0];
     (scene.fog as THREE.Fog).far = world.sx * A.fog[1];
-    const spot = grid.nearestStandable(camp.x + 2, camp.z + 1, 4) ?? { x: camp.x + 2, z: camp.z + 1 };
-    player.teleport(spot.x + 0.5, spot.z + 0.5);
+    if (!keepPos) { // arriving on foot (journey) keeps the hero where they walked in
+      const spot = grid.nearestStandable(camp.x + 2, camp.z + 1, 4) ?? { x: camp.x + 2, z: camp.z + 1 };
+      player.teleport(spot.x + 0.5, spot.z + 0.5);
+    }
     target = null; stump = null; goalKey = '';
     mode = 'idle';
+    quests.resetTotals(); // only what you do here counts toward this area's quests
     quests.emit('travel', 1, to);
     newSession();
     persist();
@@ -2015,6 +2048,435 @@ function startGame(env: Env, setup: RunSetup, save: SaveData | null, intro = '')
     }
   }
 
+  // ======================= Journey between areas =======================
+  // One continuous walk: out of this camp's gate, down a straight path that slowly turns from meadow into forest,
+  // and straight into the new camp. Land streams in ahead (the world slides back 32 rows at a time, no fades).
+  // Every correct letter moves the hero a little. Daylight is measured by distance: it dims step by step, and
+  // creatures appear on the path only once it is fully night. Logs and rocks block the way. 🎁 Chests beside the
+  // path: their word shows under the walking words; Tab swaps the two. 🪧 Signs face you; their fact pops up at the side.
+  type Obstacle = { gz: number; kind: 'log' | 'rock' | 'mob'; cells: [number, number, number][]; placed: boolean; mob?: Mob; done: boolean };
+  type Chest = { gz: number; x: number; word: string; session: TypingSession; group: THREE.Group | null; opened: boolean };
+  type Sign = { gz: number; x: number; id: VoiceId; mesh: THREE.Group | null; done: boolean };
+  let journey: {
+    to: AreaId; px: number; startZ: number; L: number; GF: number; ws: number; letters: number; steps: number;
+    atStart: boolean; finishing: boolean; t0: number; campShown: boolean;
+    path: TypingSession; obst: Obstacle[]; cur: Obstacle | null; obSession: TypingSession | null;
+    chests: Chest[]; signs: Sign[]; chestOn: Chest | null; forest: VoxelWorld; done: () => void;
+  } | null = null;
+  const FACT_IDS = Object.keys(VOICE_LINES).filter((k) => k.startsWith('fact_')) as VoiceId[];
+  /** Walking words. Learning keys row by row: drill the newest row (top row only, then bottom-row words). */
+  const jWords = () => (learning && (skill.tier === 1 || skill.tier === 2) ? focusWord(skill.tier) : null) ?? promptFor('gather', skill.tier, skill.weakKeys());
+  const jText = () => (skill.tier >= 3 ? promptFor('craft', skill.tier, skill.weakKeys(), undefined, 2) : Array.from({ length: 4 }, jWords).join(' '));
+  const chestMat = { m: new THREE.MeshLambertMaterial({ color: 0x8a5a2b }), lid: new THREE.MeshLambertMaterial({ color: 0xd9a43a }) };
+  /** Sign board: wood with dark scribbles, so it reads as "something to read". */
+  const signMat = (() => {
+    const c = document.createElement('canvas'); c.width = 128; c.height = 64;
+    const g = c.getContext('2d')!;
+    g.fillStyle = '#d9a43a'; g.fillRect(0, 0, 128, 64);
+    g.strokeStyle = '#4a3216'; g.lineWidth = 3; g.lineCap = 'round';
+    for (let row = 0; row < 4; row++) {
+      g.beginPath();
+      const y = 12 + row * 13; let x = 12; g.moveTo(x, y);
+      while (x < 112 - (row === 3 ? 40 : 0)) { x += 6; g.lineTo(x, y + (Math.sin(x * 0.9 + row) * 3)); }
+      g.stroke();
+    }
+    const tex = new THREE.CanvasTexture(c); tex.magFilter = THREE.NearestFilter;
+    return new THREE.MeshLambertMaterial({ map: tex });
+  })();
+  const signEl = document.createElement('div'); signEl.className = 'jsign'; signEl.hidden = true; hudRoot.appendChild(signEl);
+  let signHide = 0;
+
+  const heroGZ = () => (journey ? player.root.position.z - 0.5 + journey.ws : 0);
+  function journeyProgress(): number { const j = journey; return j ? THREE.MathUtils.clamp((heroGZ() - j.startZ) / j.L, 0, 1) : 0; }
+  /** How far the typed letters have earned (global z), and the stop in front of the next obstacle. */
+  const earned = (j: NonNullable<typeof journey>) => j.startZ + Math.min(j.L, (j.steps * j.L) / j.letters);
+  const nextObst = (j: NonNullable<typeof journey>) => j.obst.find((o) => !o.done) ?? null;
+  const nearChest = (): Chest | null => {
+    const j = journey; if (!j || j.cur) return null;
+    const hz = heroGZ();
+    return j.chests.find((c) => !c.opened && c.group && c.gz - hz < 7 && c.gz - hz > -1.5) ?? null;
+  };
+  const journeyActive = (): TypingSession | null => {
+    const j = journey; if (!j) return null;
+    if (j.cur?.kind === 'mob') return j.cur.mob?.session ?? null;
+    if (j.cur) return j.obSession;
+    return j.chestOn ? j.chestOn.session : j.path;
+  };
+
+  // ---- The land: heights and trees are pure functions of global position, so streamed rows always line up. ----
+  const tOf = (j: NonNullable<typeof journey>, gz: number) => THREE.MathUtils.clamp((gz - 64) / (j.GF - 64), 0, 1); // meadow → forest
+  function colH(j: NonNullable<typeof journey>, x: number, gz: number): number {
+    const seed = env.seed, hills = 8 + 2 * tOf(j, gz);
+    const h = Math.floor(6 + (valueNoise(x / 16, gz / 16, seed) * 0.7 + valueNoise(x / 6, gz / 6, seed + 7) * 0.3) * hills); // same as the meadow's own ground
+    const w = (gz - (j.GF - 20)) / 20; // last stretch: ease into the forest camp's ground
+    if (w <= 0) return h;
+    const s = w * w * (3 - 2 * w);
+    return Math.round(h + (j.forest.heightAt(x, 0) - h) * s);
+  }
+  const treeOk = (j: NonNullable<typeof journey>, x: number, gz: number) => {
+    const t = tOf(j, gz);
+    return x >= 3 && x < world.sx - 3 && Math.abs(x - j.px) >= 5 && gz >= 66 && gz < j.GF - 2
+      && hash3(x, 1, gz, env.seed) < 0.018 + (0.045 - 0.018) * t && colH(j, x, gz) > 7;
+  };
+  function isTree(j: NonNullable<typeof journey>, x: number, gz: number): boolean {
+    if (!treeOk(j, x, gz)) return false;
+    const gap = tOf(j, gz) < 0.5 ? 4 : 3, me = hash3(x, 1, gz, env.seed);
+    for (let dx = -gap + 1; dx < gap; dx++) for (let dz = -gap + 1; dz < gap; dz++) {
+      if ((dx || dz) && treeOk(j, x + dx, gz + dz) && hash3(x + dx, 1, gz + dz, env.seed) < me) return false; // a neighbour wins the spot
+    }
+    return true;
+  }
+  /** Fill local rows [z0, z1) of the window from the land (or the new camp's own rows at the end). */
+  function genRows(z0: number, z1: number): void {
+    const j = journey!;
+    const sx = world.sx, sy = world.sy;
+    for (let z = z0; z < z1; z++) {
+      const gz = j.ws + z;
+      if (gz >= j.GF) { for (let y = 0; y < sy; y++) for (let x = 0; x < sx; x++) world.set(x, y, z, j.forest.get(x, y, gz - j.GF)); continue; }
+      for (let x = 0; x < sx; x++) {
+        const h = colH(j, x, gz);
+        for (let y = 0; y < sy; y++) {
+          let b = Block.Air;
+          if (y < h) b = y > h - 3 ? Block.Dirt : Block.Stone;
+          else if (y === h) b = Math.abs(x - j.px) <= 1 ? Block.Sand : h <= 7 ? Block.Sand : Block.Grass;
+          world.set(x, y, z, b);
+        }
+        // Rocks beside the path.
+        const t = tOf(j, gz);
+        if (gz >= 64 && x >= 2 && x < sx - 2 && Math.abs(x - j.px) >= 4 && h > 7 && hash3(x, 5, gz, env.seed) < 0.012 + (0.004 - 0.012) * t) {
+          const rh = 1 + Math.floor(hash3(x, 6, gz, env.seed) * 2);
+          for (let i = 1; i <= rh; i++) world.set(x, h + i, z, Block.Stone);
+        }
+      }
+    }
+    // Trees: any whose trunk is within 2 rows can reach in here, so check a little past the edges.
+    const inRows = (z: number) => z >= z0 && z < z1;
+    for (let z = z0 - 2; z < z1 + 2; z++) {
+      const gz = j.ws + z;
+      for (let x = 3; x < sx - 3; x++) {
+        if (!isTree(j, x, gz)) continue;
+        const elder = hash3(x, 3, gz, env.seed) < tOf(j, gz);
+        const [lo, hi] = elder ? [6, 8] : [5, 6];
+        const th = lo + Math.floor(hash3(x, 2, gz, env.seed) * (hi - lo + 1));
+        const log = elder ? Block.ElderLog : Block.Log, leaves = elder ? Block.ElderLeaves : Block.Leaves;
+        const y0 = colH(j, x, gz) + 1, top = y0 + th - 1;
+        for (let dy = -2; dy <= 1; dy++) {
+          const r = dy >= 0 ? 1 : 2;
+          for (let dx = -r; dx <= r; dx++) for (let dz = -r; dz <= r; dz++) {
+            if (!inRows(z + dz)) continue;
+            if (Math.abs(dx) === r && Math.abs(dz) === r && hash3(x + dx, top + dy, gz + dz, 3) < 0.5) continue;
+            if (world.get(x + dx, top + dy, z + dz) === Block.Air) world.set(x + dx, top + dy, z + dz, leaves);
+          }
+        }
+        if (inRows(z)) for (let i = 0; i < th; i++) world.set(x, y0 + i, z, log);
+      }
+    }
+    placeProps();
+  }
+  /** Put obstacles, chests and signs into rows that now exist. */
+  function placeProps(): void {
+    const j = journey!;
+    const inWin = (gz: number) => gz - j.ws >= 0 && gz - j.ws < world.sz;
+    for (const o of j.obst) {
+      if (o.placed || o.kind === 'mob' || !inWin(o.gz)) continue;
+      o.placed = true;
+      const z = o.gz - j.ws;
+      if (o.kind === 'log') for (let x = j.px - 3; x <= j.px + 3; x++) o.cells.push([x, world.heightAt(x, z) + 1, o.gz]);
+      else for (let x = j.px - 1; x <= j.px + 1; x++) { const h = world.heightAt(x, z); o.cells.push([x, h + 1, o.gz], [x, h + 2, o.gz]); }
+      for (const [x, y] of o.cells) world.set(x, y, z, o.kind === 'log' ? Block.Log : Block.Stone);
+    }
+    for (const c of j.chests) {
+      if (c.group || !inWin(c.gz)) continue;
+      const g = new THREE.Group();
+      const box = new THREE.Mesh(new THREE.BoxGeometry(0.9, 0.6, 0.6), chestMat.m);
+      const lid = new THREE.Mesh(new THREE.BoxGeometry(0.92, 0.2, 0.62), chestMat.lid);
+      lid.position.y = 0.4; lid.name = 'lid';
+      g.add(box, lid);
+      g.position.set(c.x + 0.5, world.heightAt(c.x, c.gz - j.ws) + 1.3, c.gz - j.ws + 0.5);
+      scene.add(g); c.group = g;
+    }
+    for (const s of j.signs) {
+      if (s.mesh || !inWin(s.gz)) continue;
+      const sg = new THREE.Group();
+      const post = new THREE.Mesh(new THREE.BoxGeometry(0.15, 1.4, 0.15), chestMat.m); post.position.y = 0.7;
+      const board = new THREE.Mesh(new THREE.BoxGeometry(1.2, 0.7, 0.1), [chestMat.lid, chestMat.lid, chestMat.lid, chestMat.lid, signMat, signMat]);
+      board.position.y = 1.45;
+      sg.add(post, board); // the board faces back up the path, toward the walker
+      sg.position.set(s.x + 0.5, world.heightAt(s.x, s.gz - j.ws) + 1, s.gz - j.ws + 0.5);
+      scene.add(sg); s.mesh = sg;
+    }
+  }
+  /** Slide the world back d rows and stream new land in ahead. Everything moves with it, so nothing jumps. */
+  function shiftWorld(d: number): void {
+    const j = journey!;
+    world.shiftZ(d);
+    j.ws += d;
+    genRows(world.sz - d, world.sz);
+    player.shiftZ(d);
+    camera.position.z -= d; env.controls.target.z -= d; jLook.z -= d;
+    for (const c of j.chests) if (c.group) c.group.position.z -= d;
+    for (const s of j.signs) if (s.mesh) s.mesh.position.z -= d;
+    for (const m of mobs.mobs) { m.z -= d; m.group.position.z -= d; }
+    if (j.campShown) { // the old camp is far behind now
+      j.campShown = false;
+      for (const n of npcs) n.root.visible = false;
+      farm.setVisible(false); nursery.setVisible(false); fireGroup.visible = false;
+    }
+    env.rebuild(); env.grass.build(world); berries.build(world, () => false);
+  }
+  /** Clear trees and rocks off the path (meadow rows: changes are not saved; forest rows: saved as that camp's path). */
+  function carvePath(w: VoxelWorld, px: number, z0: number, z1: number, save: boolean): void {
+    const put = (x: number, y: number, z: number, b: Block) => (save ? w.edit(x, y, z, b) : w.set(x, y, z, b));
+    for (const t of w.trees) {
+      if (Math.abs(t.x - px) > 4 || t.z < z0 - 2 || t.z >= z1 + 2) continue;
+      for (let y = t.base; y <= t.base + t.height + 1; y++) for (let dx = -2; dx <= 2; dx++) for (let dz = -2; dz <= 2; dz++) {
+        if (isTreePart(w.get(t.x + dx, y, t.z + dz))) put(t.x + dx, y, t.z + dz, Block.Air);
+      }
+    }
+    for (const r of w.rocks) {
+      if (Math.abs(r.x - px) > 3 || r.z < z0 || r.z >= z1) continue;
+      for (let i = 0; i < r.height; i++) if (w.get(r.x, r.base + i, r.z) === Block.Stone) put(r.x, r.base + i, r.z, Block.Air);
+    }
+    for (let z = z0; z < z1; z++) for (let x = px - 2; x <= px + 2; x++) {
+      const h = w.heightAt(x, z);
+      if (Math.abs(x - px) <= 1 && w.get(x, h, z) !== Block.Sand) put(x, h, z, Block.Sand);
+      for (let y = h + 1; y < Math.min(w.sy, h + 6); y++) if (isTreePart(w.get(x, y, z))) put(x, y, z, Block.Air);
+    }
+  }
+
+  /** Walk to the next area. Resolves when the new camp is reached. */
+  function runJourney(to: AreaId): Promise<void> {
+    return new Promise((resolve) => {
+      areaEdits[area] = [...world.edits]; // keep this area's changes safe
+      persist(true);
+      const letters = Math.round(Math.min(900, Math.max(140, (skill.wpm || 10) * 5 * 4.5 * 0.75)));
+      const px = camp.x, startZ = camp.z + 5; // just outside the gate
+      const GF = 192;                         // where the new camp's own land begins (a multiple of 32)
+      const L = GF + camp.z - 3 - startZ;     // ends just short of the new campfire
+      const at = (p: number) => Math.round(startZ + p * L);
+      // The new camp's land, with the path already worn into it (kept as that camp's own edits).
+      const forest = new VoxelWorld(world.sx, world.sy, world.sz);
+      forest.generate(env.seed + AREAS[to].seedOffset, AREAS[to].gen);
+      forest.applyEdits(areaEdits[to] ?? []);
+      carvePath(forest, px, 0, camp.z - 2, true);
+      // Logs and rocks in the daylight part (more for stronger typists); creatures once it is fully night.
+      const tier = skill.tier, nBlock = 3 * (1 + Math.floor(tier / 2)), nMob = 2 + Math.floor(tier / 2);
+      const obst: Obstacle[] = [];
+      for (let k = 0; k < nBlock; k++) obst.push({ gz: at(0.1 + (k + 0.5) * (0.5 / nBlock)), kind: Math.random() < 0.5 ? 'log' : 'rock', cells: [], placed: false, done: false });
+      for (let k = 0; k < nMob; k++) obst.push({ gz: at(0.74 + (k + 0.5) * (0.2 / nMob)), kind: 'mob', cells: [], placed: true, done: false });
+      obst.sort((a, b) => a.gz - b.gz);
+      const facts = [...FACT_IDS].sort(() => Math.random() - 0.5).slice(0, 4);
+      journey = {
+        to, px, startZ, L, GF, ws: 0, letters, steps: 0, atStart: false, finishing: false, t0: Math.min(cycle.t, DAY_MS * 0.5), campShown: true,
+        path: new TypingSession(jText()), obst, cur: null, obSession: null,
+        chests: [0.14, 0.5, 0.86].map((p) => ({ gz: at(p), x: px + 3, word: jWords(), session: null as unknown as TypingSession, group: null, opened: false })),
+        signs: [0.2, 0.4, 0.6, 0.8].map((p, k) => ({ gz: at(p), x: px - 3, id: facts[k], mesh: null, done: false })),
+        chestOn: null, forest, done: resolve,
+      };
+      for (const c of journey.chests) c.session = new TypingSession(c.word);
+      area = 'journey' as AreaId; // edits made on the path are never saved into a real area
+      inJourney = true;
+      mode = 'idle'; target = null; marker.visible = arrow.visible = false;
+      hud.setNotes([]); hud.clearTask();
+      carvePath(world, px, startZ, world.sz, false);
+      placeProps();
+      env.rebuild(); env.grass.build(world);
+      // Walk out through the gate first (typing already counts).
+      const route = grid.find(player.cell, [{ x: px, z: startZ }]);
+      if (route) player.followPath(route, px + 0.5, startZ + 10);
+      else player.teleport(px + 0.5, startZ + 0.5);
+      hud.toast(`🧭 Journey to the ${AREAS[to].name}`, 3500, true);
+    });
+  }
+
+  /** After each letter (and each frame): where the hero should be, and what blocks the way. */
+  function journeyStep(): void {
+    const j = journey!;
+    const want = earned(j);
+    const next = nextObst(j);
+    const stopAt = next ? next.gz - 1.6 : Infinity;
+    if (next && want >= stopAt && !j.cur) {
+      j.cur = next;
+      if (next.kind === 'mob') { spawnPathMob(next); if (next.mob) mobs.lock(next.mob); j.obSession = null; }
+      else j.obSession = new TypingSession(jWords());
+    }
+    if (j.atStart) player.walkTo(j.px + 0.5, Math.min(want, stopAt) - j.ws + 0.5, j.px + 0.5, Math.min(want, stopAt) - j.ws + 12);
+  }
+  function spawnPathMob(o: Obstacle): void {
+    if (o.mob) return;
+    const j = journey!;
+    const kind: MobKind = skill.tier >= 2 && Math.random() < 0.4 ? 'thornsprite' : 'gloomling';
+    const m = mobs.spawn(kind, mobs.uniqueWord(() => mobWord(kind)), 1, { r: 30, angle: 0, hp: 1 });
+    m.x = j.px + 1.8; m.z = o.gz - j.ws + 0.5; // beside the path, so the hero never hides it
+    m.frozen = true; m.reach = 0; m.size = 2.4; m.hideLabel = true; // big, and its word goes in the main typing box
+    m.group.scale.setScalar(m.size);
+    o.mob = m;
+  }
+
+  async function finishJourney(): Promise<void> {
+    const j = journey!;
+    if (j.finishing) return;
+    j.finishing = true;
+    for (const c of j.chests) if (c.group) scene.remove(c.group);
+    for (const s of j.signs) if (s.mesh) scene.remove(s.mesh);
+    hud.setAlt(null); showEdgeArrow(null); signEl.classList.remove('on');
+    mobs.clearAll();
+    const to = j.to;
+    areaEdits[to] = [...j.forest.edits]; // the worn path stays part of the new camp
+    journey = null; inJourney = false;
+    fireGroup.visible = true;
+    cycle.lightOverride = null;
+    cycle.morning(); // a day and a night have passed
+    await enterArea(to, false, true); // same land you are standing on: nothing visibly changes
+    delete areaEdits.journey;
+    for (const [k, n] of Object.entries(pendingStart)) { inv[k] = (inv[k] ?? 0) + n; delete pendingStart[k]; } // chest head start
+    persist(true);
+    j.done();
+  }
+
+  function openChest(c: Chest): void {
+    const j = journey!;
+    c.opened = true; j.chestOn = null;
+    if (c.group) {
+      (c.group.getObjectByName('lid') as THREE.Object3D).rotation.x = -1.2;
+      fx.burst(c.group.position.clone().add(new THREE.Vector3(0, 0.6, 0)), 0xffd84a, 24);
+    }
+    if (Math.random() < 0.5) { starsEarned += 3; hud.toast('🎁 Treasure! +3 ⭐', 4000, true); }
+    else { pendingStart.wood = (pendingStart.wood ?? 0) + 3; hud.toast('🎁 Treasure! 3 wood for your new camp', 4000, true); }
+  }
+
+  function journeyKey(e: KeyboardEvent): void {
+    const j = journey!;
+    if (e.key === 'Tab') {
+      e.preventDefault();
+      const c = nearChest();
+      if (c || j.chestOn) { j.chestOn = j.chestOn ? null : c; lessons.add('chesttab'); showEdgeArrow(null); } // swap the two lines
+      else hud.toast('Keep walking! Menus are back at camp.', 2000);
+      return;
+    }
+    if (e.ctrlKey || e.metaKey || e.altKey || e.key.length !== 1) return;
+    e.preventDefault();
+    keystrokes++;
+    // A creature on the path: its word.
+    if (j.cur?.kind === 'mob' && j.cur.mob) {
+      if (!mobs.locked) mobs.lock(j.cur.mob);
+      const { mob, result } = mobs.input(e.key);
+      if (result === 'wrong') { hud.slip(); momentum = 0; }
+      if (result === 'done' && mob) {
+        finishWord(mob.session.stats(), mob.session.missedKeys);
+        score(BASE.hit, mob.session.stats());
+        player.swing(1);
+        fx.burst(mob.group.position.clone().add(new THREE.Vector3(0, 1.2, 0)), 0x6a4f9a, 18);
+        mobs.kill(mob); kills++;
+        j.cur.done = true; j.cur = null;
+      } else if (result === 'correct') player.swing(0.4);
+      return;
+    }
+    // A log or rock across the path.
+    if (j.cur && j.obSession) {
+      const r = j.obSession.input(e.key);
+      if (r === 'wrong') { hud.slip(); momentum = 0; }
+      else player.swing(r === 'done' ? 1 : 0.45);
+      if (r === 'done') {
+        finishWord(j.obSession.stats(), j.obSession.missedKeys);
+        score(BASE.gather, j.obSession.stats());
+        const z = j.cur.gz - j.ws;
+        for (const [x, y] of j.cur.cells) world.set(x, y, z, Block.Air);
+        fx.burst(new THREE.Vector3(j.px + 0.5, world.heightAt(j.px, z) + 1.5, z + 0.5), j.cur.kind === 'log' ? 0x6b4a2b : 0x8b9095, 20);
+        env.rebuild();
+        j.cur.done = true; j.cur = null; j.obSession = null;
+        journeyStep();
+      }
+      return;
+    }
+    // The chest word (after Tab).
+    if (j.chestOn) {
+      const r = j.chestOn.session.input(e.key);
+      if (r === 'wrong') { hud.slip(); return; }
+      if (r === 'done') openChest(j.chestOn);
+      return;
+    }
+    // The walking words: every correct letter is a step.
+    const r = j.path.input(e.key);
+    if (r === 'wrong') { hud.slip(); momentum = 0; slipStreak++; return; }
+    if (r === 'ignored') return;
+    slipStreak = 0;
+    j.steps++;
+    if (r === 'done') {
+      finishWord(j.path.stats(), j.path.missedKeys);
+      score(BASE.gather, j.path.stats());
+      j.path = new TypingSession(jText());
+    }
+    journeyStep();
+  }
+  const pendingStart: Record<string, number> = {};
+
+  const esc2 = (x: string) => x.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+  const altWords = (s: TypingSession) => `<span class="done">${esc2(s.target.slice(0, s.pos))}</span>${esc2(s.target.slice(s.pos))}`;
+
+  function journeyFrame(t: number): void {
+    const j = journey!;
+    clock.tick(); // trip time counts as play time
+    // Out through the gate first, then the typed steps take over.
+    if (!j.atStart && player.arrived) { j.atStart = true; journeyStep(); }
+    // Stream new land in ahead.
+    if (player.root.position.z > 48 && j.ws < j.GF) shiftWorld(32);
+    // Daylight by distance: it dims a little with every step; fully night for the last third.
+    const p = journeyProgress();
+    cycle.t = p < 0.65 ? j.t0 + (p / 0.65) * (DAY_MS * 0.98 - j.t0) : DAY_MS + ((p - 0.65) / 0.35) * NIGHT_MS * 0.98;
+    const dim = Math.min(1, p / 0.65), dawn = THREE.MathUtils.clamp((p - 0.95) / 0.05, 0, 1);
+    cycle.lightOverride = p < 0.65 ? 1 - dim * dim * (3 - 2 * dim) * 0.999 : dawn * 0.6; // every step a bit dimmer; first light as you reach camp
+    cycle.apply({ scene, sun, hemi, fire });
+    // Creatures come into view ahead once it is night.
+    const hz = heroGZ();
+    if (p >= 0.66) for (const o of j.obst) if (o.kind === 'mob' && !o.done && !o.mob && o.gz - hz < 22 && o.gz - j.ws < world.sz - 1) spawnPathMob(o);
+    mobs.hidePointers = true;
+    mobs.update(0, t, camera, 0);
+    // Fact signs: pop up at the side of the screen as you pass.
+    for (const s of j.signs) if (!s.done && s.mesh && hz >= s.gz - 1) {
+      s.done = true;
+      signEl.innerHTML = `🪧 ${esc2(VOICE_LINES[s.id as keyof typeof VOICE_LINES])}`;
+      signEl.hidden = false; void signEl.offsetWidth; signEl.classList.add('on');
+      say(s.id);
+      signHide = performance.now() + 7000;
+    }
+    if (signHide && performance.now() > signHide) { signHide = 0; signEl.classList.remove('on'); }
+    // Chests: the word shows under the walking words; Tab swaps them. First time: arrow to the chest + pulsing Tab.
+    const c = nearChest();
+    if (j.chestOn && j.chestOn !== c) j.chestOn = null;
+    const first = !!c && !lessons.has('chesttab');
+    showEdgeArrow(first && c?.group ? c.group.position.clone().setY(c.group.position.y + 0.5) : null);
+    if (j.cur?.kind === 'mob') {
+      const s = j.cur.mob?.session;
+      hud.showSession(s ?? new TypingSession(''), '👾 Type the creature’s word!', false, false, false, '🧭 Night');
+      hud.setAlt(null);
+    } else if (j.cur) {
+      hud.showSession(j.obSession ?? new TypingSession(''), j.cur.kind === 'log' ? '🪓 Chop the fallen log!' : '⛏️ Break the rock!', false, false, false, '🧭 Blocked!');
+      hud.setAlt(null);
+    } else if (c && j.chestOn) {
+      hud.showSession(c.session, '🎁 Type to open the chest!', false, false, false, '🎁 Treasure');
+      hud.setAlt(`<span class="tabkey">Tab</span> 🧭 ${altWords(j.path)}`, 'walk');
+    } else {
+      hud.showSession(j.path, '🧭 Type to walk', skill.tier <= 1 && !c, false, false, '🧭 Journey');
+      hud.setAlt(c ? `<span class="tabkey">Tab</span> 🎁 ${altWords(c.session)}` : null, first ? 'hl' : '');
+    }
+    hud.setQuest(`🧭 To the ${AREAS[j.to].name} <b>${Math.round(p * 100)}%</b>`);
+    hud.setDay(`🧭 <b>Journey</b> · ${p >= 0.65 ? '🌙 Night' : '☀️ Day'}`);
+    // Arrived: the new camp is right here.
+    if (!j.cur && j.atStart && earned(j) >= j.startZ + j.L && !nextObst(j) && player.arrived) void finishJourney();
+  }
+
+  /** Journey camera: behind the hero, looking down the path (Follow style). */
+  const jCamPos = new THREE.Vector3(), jLook = new THREE.Vector3();
+  function journeyCam(fdt: number): void {
+    const h = player.root.position;
+    jCamPos.set(h.x + 1.2, h.y + 3.6, h.z - 6.5);
+    jLook.set(h.x, h.y + 1.2, h.z + 5);
+    camera.position.lerp(jCamPos, Math.min(1, fdt * 3));
+    env.controls.target.lerp(jLook, Math.min(1, fdt * 3));
+    camera.lookAt(env.controls.target);
+  }
+
   let lastHud = 0;
   let lastFrame = performance.now();
   const capsEl = document.createElement('div');
@@ -2071,7 +2533,8 @@ function startGame(env: Env, setup: RunSetup, save: SaveData | null, intro = '')
     placeEdgeArrow();
     fireflies.update(t, cycle.daylight);
     farm.animate(t);
-    if (settings.camMode !== 'follow') stillCamStep(fdt);
+    if (journey) journeyCam(fdt);
+    else if (settings.camMode !== 'follow') stillCamStep(fdt);
     else {
       // Third person. The camera only turns when the character walks somewhere (not when it just turns to face
       // something or shuffles a step), always the short way round, gently — less motion, less dizziness.
@@ -2095,6 +2558,7 @@ function startGame(env: Env, setup: RunSetup, save: SaveData | null, intro = '')
       env.controls.target.copy(followGoal);
       camera.lookAt(followGoal);
     }
+    if (journey) { journeyFrame(t); return; } // the trip runs its own day, night and typing
     const activeMs = clock.tick() * (TEST?.timeScale ?? 1);
     const wasNight = cycle.isNight;
     if (tut) {
@@ -2120,6 +2584,7 @@ function startGame(env: Env, setup: RunSetup, save: SaveData | null, intro = '')
         if (!lessons.has('nightwarn')) { lessons.add('nightwarn'); announce('Wren', '🌙 Only 30 seconds until nightfall! Get back to camp soon.'); }
         else hud.centerNote('🌙 30 seconds until nightfall!', 3500);
         if (fuel <= 0.5) npcSay('The fire is out! Add wood to the fire before dark (Camp → Add wood).');
+        if (area === 'forest' && !lessons.has('zigzag')) { lessons.add('zigzag'); npcSay('Watch out for Thornsprites tonight: they zigzag!'); }
       }
       if (wasNight && !cycle.isNight) { if (!nightOver) endNight(); nightOver = false; }
       const dt = activeMs / 1000;

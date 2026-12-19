@@ -84,6 +84,16 @@ export class Player {
     this.root.position.set(x, 0, z); // y snaps to the ground next update
   }
 
+  /** Walk straight to a spot (no grid path), facing (fx, fz) when there. */
+  walkTo(x: number, z: number, fx: number, fz: number): void { this.path = []; this.goal.set(x, z); this.face.set(fx, fz); }
+
+  /** The world slid by dz rows (journey streaming): move with it so nothing appears to change. */
+  shiftZ(dz: number): void {
+    this.pos.y -= dz; this.goal.y -= dz; this.face.y -= dz;
+    for (const p of this.path) p.y -= dz;
+    this.root.position.z -= dz;
+  }
+
   /** Turn to face a point without moving. */
   faceTo(fx: number, fz: number): void { this.face.set(fx, fz); }
 

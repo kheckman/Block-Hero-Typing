@@ -23,7 +23,10 @@ export class DayNight {
   get isNight(): boolean { return this.t >= DAY_MS; }
 
   /** 1 = full daylight, 0 = full night. */
+  /** Set to force the light level (journey: daylight follows distance walked). */
+  lightOverride: number | null = null;
   get daylight(): number {
+    if (this.lightOverride !== null) return this.lightOverride;
     if (this.t < DAY_MS - DUSK_MS) return 1;
     if (this.t < DAY_MS) return (DAY_MS - this.t) / DUSK_MS;
     if (this.t > CYCLE_MS - DAWN_MS) return 1 - (CYCLE_MS - this.t) / DAWN_MS;

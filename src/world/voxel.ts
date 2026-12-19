@@ -41,13 +41,13 @@ const FACES: { n: [number, number, number]; c: [number, number, number][]; key: 
 ];
 const AO_LEVELS = [0.45, 0.65, 0.83, 1.0];
 
-function hash3(x: number, y: number, z: number, seed: number): number {
+export function hash3(x: number, y: number, z: number, seed: number): number {
   let h = (x * 374761393 + y * 668265263 + z * 2147483647 + seed * 144269) | 0;
   h = Math.imul(h ^ (h >>> 13), 1274126177);
   return ((h ^ (h >>> 16)) >>> 0) / 4294967296;
 }
 
-function valueNoise(x: number, z: number, seed: number): number {
+export function valueNoise(x: number, z: number, seed: number): number {
   const ix = Math.floor(x), iz = Math.floor(z);
   const fx = x - ix, fz = z - iz;
   const s = (t: number) => t * t * (3 - 2 * t);
@@ -181,6 +181,17 @@ export class VoxelWorld {
       for (let i = 1; i <= height; i++) this.set(x, base + i, z, Block.Stone);
       this.rocks.push({ x, z, base: base + 1, height });
     }
+  }
+
+  /** Slide everything d rows toward z = 0 (the far rows become empty). The journey streams new land in this way. */
+  shiftZ(d: number): void {
+    const layer = this.sx * this.sz, row = this.sx;
+    for (let y = 0; y < this.sy; y++) {
+      const o = y * layer;
+      this.data.copyWithin(o, o + d * row, o + layer);
+      this.data.fill(0, o + layer - d * row, o + layer);
+    }
+    this.trees.length = 0; this.rocks.length = 0; this.bushes.length = 0;
   }
 
   /** Regrow a felled tree in its original spot (trunk + canopy). */

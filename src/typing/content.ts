@@ -29,6 +29,17 @@ export function pickPrompt(tier: TierId, weakKeys: string[] = [], avoid?: string
   return pool[0];
 }
 
+/** Learning keys row by row: a word that drills the newest row (top row only at tier 1; bottom-row words at tier 2). */
+const TOP = new Set('qwertyuiop'), BOTTOM = new Set('zxcvbnm');
+const FOCUS: Partial<Record<TierId, string[]>> = {
+  1: POOLS[1].filter((w) => [...w].every((c) => TOP.has(c))),
+  2: POOLS[2].filter((w) => /^[a-z]+$/.test(w) && [...w].some((c) => BOTTOM.has(c))),
+};
+export function focusWord(tier: TierId): string | null {
+  const pool = FOCUS[tier];
+  return pool && pool.length ? pool[Math.floor(Math.random() * pool.length)] : null;
+}
+
 export type Activity = 'gather' | 'craft' | 'combat';
 
 function pick<T>(a: T[]): T { return a[Math.floor(Math.random() * a.length)]; }

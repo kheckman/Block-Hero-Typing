@@ -263,6 +263,16 @@ export class Hud {
     if (html !== null) this.panel.innerHTML = html;
   }
 
+  /** A smaller second line under the words to type (journey: the chest word you can Tab to). */
+  private altEl: HTMLDivElement | null = null;
+  setAlt(html: string | null, cls = ''): void {
+    if (!this.altEl) { this.altEl = document.createElement('div'); this.prompt.parentElement!.appendChild(this.altEl); }
+    const c = `jalt ${cls}`.trim();
+    if (this.altEl.className !== c) this.altEl.className = c;
+    this.altEl.hidden = !html;
+    if (html && this.altEl.innerHTML !== html) this.altEl.innerHTML = html;
+  }
+
   showSession(s: TypingSession, label: string, showHomeRow: boolean, waiting = false, coach = false, action = ''): void {
     const safe = (x: string) => x.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
     const html = `${action ? `<span class="chip">${safe(action)}</span>` : ''}${safe(label)}`;

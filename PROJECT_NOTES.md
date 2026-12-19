@@ -80,7 +80,16 @@ Short, living record of decisions, status and next steps. Update every session.
 10. Guide Book: no transition lines (e.g. "Now that is a wall!"); forest quests only for new things (Forest Axe, berries, Thornsprites) — no blade/wall/chop/pickaxe tutorials.
 11. One reminder after a forest night without the Forest Blade, only when you can craft it.
 12. One-time crafts (tools): after making it, switch back to the campfire action (no "Already made" line).
-13. NEXT: Journey between areas (approved, incl. chests + fact signs): straight path meadow→forest, Follow cam (FPV later), 1 typed letter = 1 step of short travel sentences, length ≈ one day + one night sized to typing speed; fallen logs / rocks block the path (chop/mine, no loot; more for better typists); night: still creatures on the path to type away (never attack); 🎁 chests off the path (type the glowing word for stars or a small head start); 🪧 fact signs every ~20% (one-line kid-safe nature facts, read-aloud); arrive straight into the new camp.
+13. REWORKED (see 14): Journey between areas (approved, incl. chests + fact signs): straight path meadow→forest, Follow cam (FPV later), 1 typed letter = 1 step of short travel sentences, length ≈ one day + one night sized to typing speed; fallen logs / rocks block the path (chop/mine, no loot; more for better typists); night: still creatures on the path to type away (never attack); 🎁 chests off the path (type the glowing word for stars or a small head start); 🪧 fact signs every ~20% (one-line kid-safe nature facts, read-aloud); arrive straight into the new camp.
+14. BUILT, not yet played (owner tests; ask before any Claude playtest): feedback round 2026-12-18
+   - Quests count what you already did in this area (per-area totals; Hunt still counts from its start). Skip-tutorial "Plant 3" no longer gets stuck.
+   - Mouse-wheel zoom is saved and used for every later still shot (nearest clear distance to it).
+   - Trips out of camp pick the target with the shortest walk (through the gate when the wall is up).
+   - Journey: one continuous landscape streamed in ahead (no fades): out the meadow gate, meadow blends into forest, worn path straight into the forest camp (saved as forest edits). Every letter moves the hero. Light dims each step; creatures only when fully night, 2.4× size, beside the path, word in the main typing box. Chest word shows small under the walking words; Tab swaps them (first chest: arrow + pulsing Tab). Signs face the walker with scribbles; the fact slides in at the screen side.
+   - Learn mode: travel words drill the newest row (top-row-only words at tier 1; bottom-row words at tier 2).
+   - Read-aloud off (VOICE_ON=false in src/ui/voice.ts; clips kept).
+   - Thornsprite zigzag tip now comes right after the 30 s nightfall warning in the forest.
+   - Forest menus: no Timber Wall / Upgrade to Stone; campfire wording; Berry Jam heal to-do.
 - Forest teaching (owner): on arrival the Guide Book says what's different (tall tough trees, berry bushes, stronger creatures) and suggests better tools; upgrades (Forest Axe, Pickaxe, Forest Blade) are To-do items; only new mechanics get lessons (berries); Thornsprites stay the forest goal.
 
 ## Next up (approved 2026-12-16; items above are done)

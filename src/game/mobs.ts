@@ -32,6 +32,8 @@ export interface Mob {
   reach?: number;     // attack distance from the fire (default 2.2)
   holdOnDefeat?: boolean; // tutorial: stays (word shown in gold) after defeat until kill() is called
   held?: boolean;
+  size?: number;      // drawn bigger (journey creatures)
+  hideLabel?: boolean; // its word shows in the main typing box instead
   stuckT?: number; bestD?: number; clawing?: boolean;
 }
 
@@ -195,6 +197,9 @@ export class MobManager {
     this.locked = null;
   }
 
+  /** Aim at this creature (journey: the one blocking the path). */
+  lock(m: Mob | null): void { this.setLock(m); }
+
   private setLock(m: Mob | null): void {
     const prev = this.locked;
     this.locked = m;
@@ -230,7 +235,7 @@ export class MobManager {
     for (const m of [...this.mobs]) {
       if (m.dying > 0) {
         m.dying -= dt;
-        m.group.scale.setScalar(Math.max(0.01, m.dying / 0.35));
+        m.group.scale.setScalar(Math.max(0.01, ((m.size ?? 1) * m.dying) / 0.35));
         if (m.dying <= 0) { this.scene.remove(m.group); this.mobs.splice(this.mobs.indexOf(m), 1); }
         continue;
       }
@@ -304,7 +309,7 @@ export class MobManager {
     const W = window.innerWidth, H = window.innerHeight;
     const behind = this.v.z > 1;
     const onScreen = !behind && Math.abs(this.v.x) < 0.95 && Math.abs(this.v.y) < 0.92;
-    m.label.style.display = onScreen ? '' : 'none';
+    m.label.style.display = onScreen && !m.hideLabel ? '' : 'none';
     m.pointer.style.display = onScreen || this.hidePointers ? 'none' : ''; // no fire, no markers
     if (onScreen) {
       m.label.style.transform = `translate(${(this.v.x * 0.5 + 0.5) * W}px, ${(-this.v.y * 0.5 + 0.5) * H}px) translate(-50%, -100%)`;
