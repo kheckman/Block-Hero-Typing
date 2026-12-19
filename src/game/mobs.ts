@@ -34,6 +34,7 @@ export interface Mob {
   held?: boolean;
   size?: number;      // drawn bigger (journey creatures)
   hideLabel?: boolean; // its word shows in the main typing box instead
+  faceTo?: { x: number; z: number }; // look here instead of at the camp (journey: the hero)
   stuckT?: number; bestD?: number; clawing?: boolean;
 }
 
@@ -275,7 +276,8 @@ export class MobManager {
       const gy = this.world.heightAt(Math.floor(m.x), Math.floor(m.z)) + 1;
       const hop = m.kind === 'gloomling' ? Math.abs(Math.sin(t / 120)) * 0.3 : m.kind === 'thornsprite' ? Math.abs(Math.sin(t / 90)) * 0.2 : 0;
       m.group.position.set(m.x + 0.5, gy + hop, m.z + 0.5);
-      m.group.lookAt(this.camp.x + 0.5, gy, this.camp.z + 0.5);
+      const look = m.faceTo ?? { x: this.camp.x + 0.5, z: this.camp.z + 0.5 };
+      m.group.lookAt(look.x, gy, look.z);
       m.flash = Math.max(0, m.flash - dt);
       (m.body.material as THREE.MeshLambertMaterial).emissive.setHex(m.flash > 0 ? 0xffffff : 0x000000);
       this.placeLabel(m, camera);

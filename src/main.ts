@@ -2068,6 +2068,43 @@ function startGame(env: Env, setup: RunSetup, save: SaveData | null, intro = '')
   const jWords = () => (learning && (skill.tier === 1 || skill.tier === 2) ? focusWord(skill.tier) : null) ?? promptFor('gather', skill.tier, skill.weakKeys());
   const jText = () => (skill.tier >= 3 ? promptFor('craft', skill.tier, skill.weakKeys(), undefined, 2) : Array.from({ length: 4 }, jWords).join(' '));
   const chestMat = { m: new THREE.MeshLambertMaterial({ color: 0x8a5a2b }), lid: new THREE.MeshLambertMaterial({ color: 0xd9a43a }) };
+  /** A proper treasure chest: plank body, iron bands, hinged lid, glowing gold latch, sparkle and glow above. */
+  const chestKit = (() => {
+    const cv = (w: number, h: number, draw: (g: CanvasRenderingContext2D) => void) => {
+      const c = document.createElement('canvas'); c.width = w; c.height = h; draw(c.getContext('2d')!);
+      const t = new THREE.CanvasTexture(c); t.magFilter = THREE.NearestFilter; return t;
+    };
+    const planks = cv(32, 32, (g) => {
+      g.fillStyle = '#9a6430'; g.fillRect(0, 0, 32, 32);
+      g.fillStyle = '#7a4a20'; for (let y = 7; y < 32; y += 8) g.fillRect(0, y, 32, 1);
+      g.fillStyle = '#b07a3e'; for (let y = 0; y < 32; y += 8) g.fillRect(0, y, 32, 1);
+      g.fillStyle = '#5e3816'; g.fillRect(3, 3, 1, 1); g.fillRect(20, 12, 1, 1); g.fillRect(9, 20, 1, 1); g.fillRect(26, 27, 1, 1);
+    });
+    const wood = new THREE.MeshLambertMaterial({ map: planks });
+    const iron = new THREE.MeshLambertMaterial({ color: 0x3b3f46 });
+    const gold = new THREE.MeshLambertMaterial({ color: 0xffd24a, emissive: 0xb88a10 });
+    const glowTex = cv(64, 64, (g) => {
+      const r = g.createRadialGradient(32, 32, 2, 32, 32, 32);
+      r.addColorStop(0, 'rgba(255,220,90,0.9)'); r.addColorStop(1, 'rgba(255,200,60,0)');
+      g.fillStyle = r; g.fillRect(0, 0, 64, 64);
+    });
+    const sparkTex = cv(64, 64, (g) => { g.font = '48px serif'; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText('✨', 32, 34); });
+    const glow = new THREE.SpriteMaterial({ map: glowTex, blending: THREE.AdditiveBlending, depthWrite: false, transparent: true });
+    const spark = new THREE.SpriteMaterial({ map: sparkTex, depthWrite: false, transparent: true });
+    return (): THREE.Group => {
+      const g = new THREE.Group();
+      const add = (geo: THREE.BoxGeometry, mat: THREE.Material, x: number, y: number, z: number, parent: THREE.Object3D = g) => { const m = new THREE.Mesh(geo, mat); m.position.set(x, y, z); parent.add(m); return m; };
+      add(new THREE.BoxGeometry(1.1, 0.7, 0.8), wood, 0, 0.35, 0);
+      for (const x of [-0.4, 0.4]) add(new THREE.BoxGeometry(0.1, 0.72, 0.82), iron, x, 0.35, 0);
+      const lid = new THREE.Group(); lid.name = 'lid'; lid.position.set(0, 0.7, -0.4); g.add(lid); // hinged at the back
+      add(new THREE.BoxGeometry(1.12, 0.3, 0.82), wood, 0, 0.15, 0.41, lid);
+      for (const x of [-0.4, 0.4]) add(new THREE.BoxGeometry(0.1, 0.32, 0.84), iron, x, 0.15, 0.41, lid);
+      add(new THREE.BoxGeometry(0.2, 0.24, 0.06), gold, 0, 0.0, 0.83, lid); // latch
+      const halo = new THREE.Sprite(glow); halo.scale.set(2.4, 2.4, 1); halo.position.y = 0.6; halo.name = 'glow'; g.add(halo);
+      const sp = new THREE.Sprite(spark); sp.scale.set(0.7, 0.7, 1); sp.position.y = 1.4; sp.name = 'spark'; g.add(sp);
+      return g;
+    };
+  })();
   /** Sign board: wood with dark scribbles, so it reads as "something to read". */
   const signMat = (() => {
     const c = document.createElement('canvas'); c.width = 128; c.height = 64;
@@ -2083,8 +2120,12 @@ function startGame(env: Env, setup: RunSetup, save: SaveData | null, intro = '')
     const tex = new THREE.CanvasTexture(c); tex.magFilter = THREE.NearestFilter;
     return new THREE.MeshLambertMaterial({ map: tex });
   })();
+  const jBar = document.createElement('div'); jBar.className = 'jbar'; jBar.hidden = true;
+  jBar.innerHTML = '<span class="lbl"></span><div class="track"><div class="fill"><i>🧍</i></div></div><span class="end">🏕️</span>';
+  hudRoot.appendChild(jBar);
+  const jBarFill = jBar.querySelector('.fill') as HTMLDivElement, jBarLbl = jBar.querySelector('.lbl') as HTMLSpanElement;
   const signEl = document.createElement('div'); signEl.className = 'jsign'; signEl.hidden = true; hudRoot.appendChild(signEl);
-  let signHide = 0;
+  let signHide = 0, jLastT = 0;
 
   const heroGZ = () => (journey ? player.root.position.z - 0.5 + journey.ws : 0);
   function journeyProgress(): number { const j = journey; return j ? THREE.MathUtils.clamp((heroGZ() - j.startZ) / j.L, 0, 1) : 0; }
@@ -2187,12 +2228,9 @@ function startGame(env: Env, setup: RunSetup, save: SaveData | null, intro = '')
     }
     for (const c of j.chests) {
       if (c.group || !inWin(c.gz)) continue;
-      const g = new THREE.Group();
-      const box = new THREE.Mesh(new THREE.BoxGeometry(0.9, 0.6, 0.6), chestMat.m);
-      const lid = new THREE.Mesh(new THREE.BoxGeometry(0.92, 0.2, 0.62), chestMat.lid);
-      lid.position.y = 0.4; lid.name = 'lid';
-      g.add(box, lid);
-      g.position.set(c.x + 0.5, world.heightAt(c.x, c.gz - j.ws) + 1.3, c.gz - j.ws + 0.5);
+      const g = chestKit();
+      g.position.set(c.x + 0.5, world.heightAt(c.x, c.gz - j.ws) + 1, c.gz - j.ws + 0.5);
+      g.rotation.y = -Math.PI / 2 - 0.5; // front faces the path and the walker coming up it
       scene.add(g); c.group = g;
     }
     for (const s of j.signs) {
@@ -2249,10 +2287,12 @@ function startGame(env: Env, setup: RunSetup, save: SaveData | null, intro = '')
     return new Promise((resolve) => {
       areaEdits[area] = [...world.edits]; // keep this area's changes safe
       persist(true);
-      const letters = Math.round(Math.min(900, Math.max(140, (skill.wpm || 10) * 5 * 4.5 * 0.75)));
+      // Every letter is half a square. The trip's length still fits your typing speed (about a day and a night).
+      const want = Math.min(900, Math.max(140, (skill.wpm || 10) * 5 * 4.5 * 0.75)) * 0.5;
       const px = camp.x, startZ = camp.z + 5; // just outside the gate
-      const GF = 192;                         // where the new camp's own land begins (a multiple of 32)
+      const GF = THREE.MathUtils.clamp(Math.round((want + 8) / 32) * 32, 96, 448); // where the new camp's land begins (a multiple of 32)
       const L = GF + camp.z - 3 - startZ;     // ends just short of the new campfire
+      const letters = L * 2;
       const at = (p: number) => Math.round(startZ + p * L);
       // The new camp's land, with the path already worn into it (kept as that camp's own edits).
       const forest = new VoxelWorld(world.sx, world.sy, world.sz);
@@ -2319,7 +2359,7 @@ function startGame(env: Env, setup: RunSetup, save: SaveData | null, intro = '')
     j.finishing = true;
     for (const c of j.chests) if (c.group) scene.remove(c.group);
     for (const s of j.signs) if (s.mesh) scene.remove(s.mesh);
-    hud.setAlt(null); showEdgeArrow(null); signEl.classList.remove('on');
+    hud.setAlt(null); showEdgeArrow(null); signEl.classList.remove('on'); jBar.hidden = true;
     mobs.clearAll();
     const to = j.to;
     areaEdits[to] = [...j.forest.edits]; // the worn path stays part of the new camp
@@ -2338,7 +2378,8 @@ function startGame(env: Env, setup: RunSetup, save: SaveData | null, intro = '')
     const j = journey!;
     c.opened = true; j.chestOn = null;
     if (c.group) {
-      (c.group.getObjectByName('lid') as THREE.Object3D).rotation.x = -1.2;
+      (c.group.getObjectByName('lid') as THREE.Object3D).rotation.x = -1.9;
+      for (const n of ['glow', 'spark']) { const o = c.group.getObjectByName(n); if (o) o.visible = false; }
       fx.burst(c.group.position.clone().add(new THREE.Vector3(0, 0.6, 0)), 0xffd84a, 24);
     }
     if (Math.random() < 0.5) { starsEarned += 3; hud.toast('🎁 Treasure! +3 ⭐', 4000, true); }
@@ -2369,6 +2410,7 @@ function startGame(env: Env, setup: RunSetup, save: SaveData | null, intro = '')
         fx.burst(mob.group.position.clone().add(new THREE.Vector3(0, 1.2, 0)), 0x6a4f9a, 18);
         mobs.kill(mob); kills++;
         j.cur.done = true; j.cur = null;
+        journeyStep(); // the way is clear
       } else if (result === 'correct') player.swing(0.4);
       return;
     }
@@ -2431,7 +2473,9 @@ function startGame(env: Env, setup: RunSetup, save: SaveData | null, intro = '')
     const hz = heroGZ();
     if (p >= 0.66) for (const o of j.obst) if (o.kind === 'mob' && !o.done && !o.mob && o.gz - hz < 22 && o.gz - j.ws < world.sz - 1) spawnPathMob(o);
     mobs.hidePointers = true;
-    mobs.update(0, t, camera, 0);
+    const now = performance.now(), jdt = Math.min(0.1, (now - (jLastT || now)) / 1000); jLastT = now;
+    for (const m of mobs.mobs) m.faceTo = { x: player.root.position.x, z: player.root.position.z }; // always looking at you
+    mobs.update(jdt, t, camera, 0); // real time, so a defeated creature finishes shrinking away
     // Fact signs: pop up at the side of the screen as you pass.
     for (const s of j.signs) if (!s.done && s.mesh && hz >= s.gz - 1) {
       s.done = true;
@@ -2442,6 +2486,7 @@ function startGame(env: Env, setup: RunSetup, save: SaveData | null, intro = '')
     }
     if (signHide && performance.now() > signHide) { signHide = 0; signEl.classList.remove('on'); }
     // Chests: the word shows under the walking words; Tab swaps them. First time: arrow to the chest + pulsing Tab.
+    for (const ch of j.chests) if (ch.group && !ch.opened) { const sp = ch.group.getObjectByName('spark'); if (sp) sp.position.y = 1.4 + Math.sin(t / 300) * 0.12; }
     const c = nearChest();
     if (j.chestOn && j.chestOn !== c) j.chestOn = null;
     const first = !!c && !lessons.has('chesttab');
@@ -2461,6 +2506,7 @@ function startGame(env: Env, setup: RunSetup, save: SaveData | null, intro = '')
       hud.setAlt(c ? `<span class="tabkey">Tab</span> 🎁 ${altWords(c.session)}` : null, first ? 'hl' : '');
     }
     hud.setQuest(`🧭 To the ${AREAS[j.to].name} <b>${Math.round(p * 100)}%</b>`);
+    jBar.hidden = false; jBarFill.style.width = `${(p * 100).toFixed(1)}%`; jBarLbl.textContent = `${AREAS.meadow.icon} → ${AREAS[j.to].icon} ${AREAS[j.to].name}`;
     hud.setDay(`🧭 <b>Journey</b> · ${p >= 0.65 ? '🌙 Night' : '☀️ Day'}`);
     // Arrived: the new camp is right here.
     if (!j.cur && j.atStart && earned(j) >= j.startZ + j.L && !nextObst(j) && player.arrived) void finishJourney();

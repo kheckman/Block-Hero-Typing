@@ -90,6 +90,7 @@ Short, living record of decisions, status and next steps. Update every session.
    - Read-aloud off (VOICE_ON=false in src/ui/voice.ts; clips kept).
    - Thornsprite zigzag tip now comes right after the 30 s nightfall warning in the forest.
    - Forest menus: no Timber Wall / Upgrade to Stone; campfire wording; Berry Jam heal to-do.
+   - Fixes after first play: creature kept facing the old camp after land streamed in (now always faces the hero) and never finished dying (mobs got dt=0). Each letter = half a square; trip length (96–448 rows) still sized to typing speed. Journey progress bar at top (day→night colours). Chests rebuilt: plank body, iron bands, hinged lid, glowing gold latch, sparkle + glow.
 - Forest teaching (owner): on arrival the Guide Book says what's different (tall tough trees, berry bushes, stronger creatures) and suggests better tools; upgrades (Forest Axe, Pickaxe, Forest Blade) are To-do items; only new mechanics get lessons (berries); Thornsprites stay the forest goal.
 
 ## Next up (approved 2026-12-16; items above are done)
